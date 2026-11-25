@@ -37,8 +37,8 @@ python -m scripts.bench_warmup --model openai/gpt-oss-20b --lengths 4000,16000,3
 
 ```bash
 export MIGRATEKIT_BACKEND=vllm MIGRATEKIT_VLLM_MODEL=openai/gpt-oss-20b
-python -m scripts.run_load --groups 2 --jobs 4 --concurrency 4 --runner local \
-  --policies none,blocking,shadow,shadow_nowarm --budget 8000 --metrics --name pilot_gpu
+python -m scripts.run_load --groups 1 --jobs 4 --concurrency 4 --runner local \
+  --policies none,blocking,shadow,shadow_nowarm --budget 8000 --max-steps 60 --metrics --name pilot_gpu
 python -m scripts.summarize_results results/pilot_gpu
 ```
 
@@ -50,10 +50,18 @@ Check:
 
 ## 4. Main experiments (A100/H100, about 1.5–2 days)
 
+Repo sizes from `scripts/run_load --groups G` (4 modules × 3 models per group, checked by `python -m scripts.check_longrepo`):
+
+| Groups | Modules | Code (tokens) | Peak agent context (estimate) | Steps needed |
+|---|---|---|---|---|
+| 1 | 4 | ~9.5K | ~15–20K | ~25–35 |
+| 3 | 12 | ~28K | ~45–60K | ~70–90 |
+| 5 | 20 | ~47K | ~75–100K | ~110–140 |
+
 | Exp | Command (see the `--help` of each script) |
 |---|---|
 | E1 characterisation | `summarize_results` on all traces collected so far + `replay_traces extract` |
-| E2 single agent | `run_load --groups 6 --jobs 5 --concurrency 1 --policies none,blocking,shadow,shadow_nowarm --budget 16000` |
+| E2 single agent | `run_load --groups 3 --jobs 5 --concurrency 1 --policies none,blocking,shadow,shadow_nowarm --budget 16000 --max-steps 100` |
 | E3 concurrency | the same with `--jobs 32 --concurrency {4,8,16,32}`, and once more with low `--gpu-memory-utilization` |
 | E3b scale via replay | `replay_traces run results/traj.jsonl --concurrency {16,32,64} --copies 4` |
 | E4 success | jobs.csv success column from E2/E3 |

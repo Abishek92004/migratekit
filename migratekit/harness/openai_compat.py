@@ -130,12 +130,13 @@ def collect_stream(chunks, t0: float) -> LLMResponse:
 
 class OpenAICompatClient:
     def __init__(self, model: str, base_url: str, api_key: str, backend: str = "api",
-                 stream: bool = False):
+                 stream: bool = False, extra_body: dict[str, Any] | None = None):
         from openai import OpenAI
 
         self.model = model
         self.backend = backend
         self.stream = stream  # streaming gives a real time-to-first-token
+        self.extra_body = extra_body  # server-specific request fields
         self._client = OpenAI(base_url=base_url, api_key=api_key)
 
     def complete(self, system, messages, tools, max_tokens=2048) -> LLMResponse:
@@ -146,6 +147,8 @@ class OpenAICompatClient:
         )
         if tools:
             kwargs["tools"] = to_openai_tools(tools)
+        if self.extra_body:
+            kwargs["extra_body"] = self.extra_body
         if self.stream:
             t0 = time.time()
             chunks = self._client.chat.completions.create(
@@ -171,13 +174,18 @@ def GroqClient(model: str = "openai/gpt-oss-120b") -> OpenAICompatClient:
 
 def VLLMClient(model: str, base_url: str | None = None, stream: bool = True) -> OpenAICompatClient:
     """A self-hosted vLLM (or SGLang) server. Start vLLM with prefix caching on and
-    --enable-prompt-tokens-details so responses report cached prompt tokens."""
+    --enable-prompt-tokens-details so responses report cached prompt tokens.
+
+    MIGRATEKIT_VLLM_EXTRA_BODY (JSON) is added to every request, e.g.
+    '{"chat_template_kwargs": {"enable_thinking": false}}' turns off Qwen3 thinking."""
+    extra = os.getenv("MIGRATEKIT_VLLM_EXTRA_BODY")
     return OpenAICompatClient(
         model=model,
         base_url=base_url or os.getenv("MIGRATEKIT_VLLM_URL", "http://localhost:8000/v1"),
         api_key=os.getenv("VLLM_API_KEY", "EMPTY"),
         backend="vllm",
         stream=stream,
+        extra_body=json.loads(extra) if extra else None,
     )
 
 

@@ -7,3 +7,4 @@ __pycache__/
 results/
 results_*.log
 traces/
+kaggle/migratekit_src.zip

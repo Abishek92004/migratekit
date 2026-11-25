@@ -39,6 +39,8 @@ def main() -> None:
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--repo", help="an existing repo to migrate")
     src.add_argument("--groups", type=int, default=2, help="generate a long repo with N groups")
+    ap.add_argument("--modules", type=int, default=4, help="modules per group (generated repo)")
+    ap.add_argument("--models", type=int, default=3, help="models per module (generated repo)")
     ap.add_argument("--name", default=None, help="experiment name (default: a timestamp)")
     ap.add_argument("--policies", default="none,blocking,shadow")
     ap.add_argument("--repeats", type=int, default=1)
@@ -48,10 +50,13 @@ def main() -> None:
     ap.add_argument("--budget", type=int, default=16_000, help="context budget in tokens")
     ap.add_argument("--strategy", choices=["rules", "llm"], default="rules")
     ap.add_argument("--keep-turns", type=int, default=2)
-    ap.add_argument("--max-steps", type=int, default=40)
+    ap.add_argument("--max-steps", type=int, default=60)
     ap.add_argument("--runner", choices=["docker", "local"], default="docker")
     ap.add_argument("--metrics", action="store_true", help="poll vLLM /metrics (KV pressure)")
     ap.add_argument("--no-hints", action="store_true")
+    ap.add_argument("--retries", type=int, default=6, help="LLM call attempts")
+    ap.add_argument("--retry-delay", type=float, default=10.0,
+                    help="first retry wait in seconds (doubles each time); 10 suits Groq")
     args = ap.parse_args()
 
     backend = os.getenv("MIGRATEKIT_BACKEND", "groq").lower()
@@ -64,7 +69,7 @@ def main() -> None:
     if args.repo:
         repo, task = Path(args.repo), WORKER_TASK
     else:
-        repo, task = generate(root / "repo_v1", args.groups), LONG_TASK
+        repo, task = generate(root / "repo_v1", args.groups, args.modules, args.models), LONG_TASK
 
     model = os.getenv("MIGRATEKIT_VLLM_MODEL", model_for("worker")) if backend == "vllm" \
         else model_for("worker")
@@ -91,6 +96,7 @@ def main() -> None:
                 runner_factory=runner_factory, max_steps=args.max_steps,
                 use_hints=not args.no_hints, policy_kw=policy_kw,
                 pressure_fn=poller.kv_pressure if poller else None,
+                retries=args.retries, retry_delay_s=args.retry_delay,
             )
             print(f"\n== {policy} repeat {rep}: {args.jobs} jobs, concurrency {args.concurrency} ==")
             if poller:

@@ -70,7 +70,11 @@ def _flatten(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _is_retryable(e: Exception) -> bool:
-    """Retry rate limits, server errors and network problems. Not 401/404."""
+    """Retry rate limits, server errors and network problems. Not 401/404.
+    Also retry a rejected tool call (Groq: tool_use_failed, e.g. an invented tool
+    name): it is a bad sample from the model, and a new sample is usually fine."""
+    if "tool_use_failed" in str(e):
+        return True
     status = getattr(e, "status_code", None)
     if status is None:
         return True

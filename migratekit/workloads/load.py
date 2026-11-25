@@ -58,7 +58,7 @@ class LoadConfig:
     task: str
     client_factory: Callable[[], LLMClient]
     runner_factory: Callable[[], SandboxRunner]
-    max_steps: int = 40
+    max_steps: int = 60
     max_total_tokens: int = 1_000_000
     use_hints: bool = True
     policy_kw: dict | None = None        # e.g. budget_tokens, strategy, keep_last_turns
