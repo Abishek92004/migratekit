@@ -18,13 +18,19 @@ from mcp.client.stdio import stdio_client
 from migratekit.harness.tools import Tool
 
 
-def repo_server_params(repo_root, project_root=None) -> list[StdioServerParameters]:
-    """Launch parameters for the files and tests servers on one repo."""
+def repo_server_params(
+    repo_root, project_root=None, writable: list[str] | None = None
+) -> list[StdioServerParameters]:
+    """Launch parameters for the files and tests servers on one repo.
+
+    writable limits which files the files server lets this client edit.
+    """
     cwd = str(project_root or Path.cwd())
+    extra = {"files_server": ["--writable", ",".join(writable)] if writable else []}
     return [
         StdioServerParameters(
             command=sys.executable,
-            args=["-m", f"migratekit.mcp_servers.{name}", str(repo_root)],
+            args=["-m", f"migratekit.mcp_servers.{name}", str(repo_root), *extra.get(name, [])],
             cwd=cwd,
             env=dict(os.environ),  # full environment so Docker and PATH are found
         )

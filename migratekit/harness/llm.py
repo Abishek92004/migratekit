@@ -23,6 +23,7 @@ class LLMResponse:
     output_tokens: int
     stop_reason: str = ""
     ttft_s: float | None = None
+    cached_tokens: int | None = None   # prompt tokens served from the server's prefix cache
 
 
 class LLMClient(Protocol):

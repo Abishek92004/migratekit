@@ -2,11 +2,13 @@
 for example MIGRATEKIT_MODEL_WORKER=openai/gpt-oss-20b"""
 import os
 
+# Groq retired the Llama models (Nov 2026); gpt-oss-20b also keeps the planner
+# off the workers' gpt-oss-120b rate limit.
 DEFAULT_MODELS = {
-    "planner": "llama-3.3-70b-versatile",
+    "planner": "openai/gpt-oss-20b",
     "worker": "openai/gpt-oss-120b",
     "integrator": "openai/gpt-oss-20b",
-    "light": "llama-3.1-8b-instant",
+    "light": "openai/gpt-oss-20b",
 }
 
 

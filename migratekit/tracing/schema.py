@@ -45,6 +45,11 @@ class LLMCallEvent(BaseEvent):
     # Hash of each prompt part (system, tools, repo_context, history, new).
     segment_hashes: dict[str, str] = Field(default_factory=dict)
     cost_usd: Optional[float] = None
+    # Prompt tokens the server reports as served from its prefix cache
+    # (vLLM with --enable-prompt-tokens-details). None if not reported.
+    cached_tokens: Optional[int] = None
+    # "step" (normal agent turn), "warmup" (cache pre-fill), "summary" (compaction).
+    purpose: str = "step"
 
 
 class ToolCallEvent(BaseEvent):
@@ -59,6 +64,12 @@ class CompactionEvent(BaseEvent):
     strategy: str                      # e.g. "summarize_all", "summarize_tail"
     tokens_before: int
     tokens_after: int
+    policy: Optional[str] = None       # "blocking" | "shadow"
+    trigger: Optional[str] = None      # "budget" | "budget_soft" | "pressure" | "budget_hard"
+    overlapped: Optional[bool] = None  # ran during a tool wait
+    warmed: Optional[bool] = None      # compacted context pre-filled into the cache
+    bg_s: Optional[float] = None       # time the compaction work took in the background
+    stall_s: Optional[float] = None    # time the agent actually waited for it
 
 
 TraceEvent = Annotated[

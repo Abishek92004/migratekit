@@ -13,7 +13,7 @@ from migratekit.repo_tools import RepoTools
 
 def build_server(repo_root: str) -> FastMCP:
     rt = RepoTools(repo_root)
-    mcp = FastMCP("migratekit-tests")
+    mcp = FastMCP("migratekit-tests", log_level="WARNING")  # no per-request INFO lines
 
     @mcp.tool()
     def run_tests(target: str = "") -> str:

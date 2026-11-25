@@ -6,8 +6,10 @@ the safety rules live; Step 3b exposes these same functions through MCP servers.
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Protocol
 
@@ -54,6 +56,21 @@ class DockerRunner:
         self.cpus = cpus
 
     def run(self, repo_root: Path, target: str | None) -> tuple[int, str]:
+        # A dead engine must not look like failing tests.
+        try:
+            probe = subprocess.run(
+                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                capture_output=True, text=True, timeout=20,
+            )
+        except FileNotFoundError:
+            return 127, "Docker is not available. Is Docker Desktop installed and running?"
+        except subprocess.TimeoutExpired:
+            return 126, "ENVIRONMENT PROBLEM: the Docker engine did not respond in time."
+        if probe.returncode != 0 or not probe.stdout.strip():
+            return 126, (
+                "ENVIRONMENT PROBLEM, NOT A TEST FAILURE: the Docker engine is not running. "
+                "Open Docker Desktop and wait for 'Engine running', then try again."
+            )
         cmd = [
             "docker", "run", "--rm",
             "--network", "none",
@@ -90,12 +107,57 @@ class DockerRunner:
         return proc.returncode, out
 
 
+PYTEST_ARGS = [
+    "-m", "pytest", "-q", "--maxfail=5", "--tb=short",
+    "-p", "no:cacheprovider", "-W", "error::DeprecationWarning",
+]
+
+
+class LocalRunner:
+    """Runs the tests in a plain subprocess, with no sandbox.
+
+    For GPU pods, which usually cannot run Docker. Only use it on trusted repos:
+    the agent's code runs with your user's permissions and network access.
+    """
+
+    def __init__(self, python: str | None = None, timeout_s: int = 180):
+        self.python = python or sys.executable
+        self.timeout_s = timeout_s
+
+    def run(self, repo_root: Path, target: str | None) -> tuple[int, str]:
+        cmd = [self.python, *PYTEST_ARGS] + ([target] if target else [])
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True,
+                                  timeout=self.timeout_s, encoding="utf-8",
+                                  errors="replace", env=env)
+        except subprocess.TimeoutExpired:
+            return 124, f"Tests timed out after {self.timeout_s} seconds."
+        return proc.returncode, proc.stdout + proc.stderr
+
+
+def default_runner() -> SandboxRunner:
+    """MIGRATEKIT_RUNNER=docker (default) or local (MIGRATEKIT_TEST_PYTHON picks the
+    interpreter). MCP servers inherit the environment, so they follow it too."""
+    if os.getenv("MIGRATEKIT_RUNNER", "docker").lower() == "local":
+        return LocalRunner(os.getenv("MIGRATEKIT_TEST_PYTHON") or None)
+    return DockerRunner()
+
+
 class RepoTools:
-    def __init__(self, root: str | Path, runner: SandboxRunner | None = None):
+    def __init__(
+        self,
+        root: str | Path,
+        runner: SandboxRunner | None = None,
+        writable: list[str] | None = None,
+    ):
         self.root = Path(root).resolve()
         if not self.root.is_dir():
             raise ValueError(f"Not a directory: {root}")
-        self._runner = runner or DockerRunner()
+        self._runner = runner or default_runner()
+        # None = any non-test file may be written. A list = only these files
+        # (a worker owns just its assigned files).
+        self._writable = None if writable is None else {Path(w).as_posix() for w in writable}
 
     # ---- guardrails --------------------------------------------------
     @staticmethod
@@ -121,6 +183,13 @@ class RepoTools:
         ):
             raise GuardrailError(
                 "Test files are read-only. Fix the application code, not the tests."
+            )
+        rel = p.relative_to(self.root).as_posix()
+        if self._writable is not None and rel not in self._writable:
+            raise GuardrailError(
+                "You may only edit your assigned files: "
+                + ", ".join(sorted(self._writable))
+                + ". Other workers own the rest."
             )
 
     @staticmethod
