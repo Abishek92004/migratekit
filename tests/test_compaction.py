@@ -37,6 +37,29 @@ def test_compaction_keeps_task_and_recent_turns_intact():
     assert compact_messages(history(2), keep_last_turns=2) is None
 
 
+def test_compaction_skips_when_not_smaller_and_caps_notes():
+    # Mostly an earlier note plus tiny turns: folding again would not shrink it.
+    tiny = history(2)
+    for m in tiny[1:]:
+        if m["role"] == "user":
+            m["content"][0]["content"] = "ok"
+    tiny.insert(1, {"role": "user", "content": NOTE_PREFIX + "earlier work\n" * 150})
+    assert compact_messages(tiny, keep_last_turns=1) is None
+    big = [history(1)[0], {"role": "user", "content": NOTE_PREFIX + "n" * 10_000}] + history(4)[1:]
+    new = compact_messages(big, keep_last_turns=1)
+    assert len(new[1]["content"]) < 3200 and "older notes dropped" in new[1]["content"]
+
+
+def test_no_recompaction_until_context_grows():
+    p = BlockingCompaction(budget_tokens=1000)
+    assert p.before_call(1500, None) == "budget"
+    p.last_after_tokens = 1400                        # compaction could not get below budget
+    assert p.before_call(1500, None) is None          # so it must not fire again right away
+    assert p.before_call(1800, None) == "budget"      # until the context has grown 25%
+    s = ShadowCompaction(budget_tokens=1000, last_after_tokens=900)
+    assert s.during_tools(950, 5, None) is None and s.during_tools(1200, 5, None) == "budget_soft"
+
+
 def test_policy_triggers():
     blocking = BlockingCompaction(budget_tokens=1000)
     assert blocking.before_call(1500, None) == "budget"

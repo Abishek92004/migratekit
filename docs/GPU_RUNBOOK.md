@@ -1,4 +1,28 @@
-# GPU Runbook (RunPod / Vast.ai / college cluster)
+# GPU Runbook (Modal / Kaggle / RunPod / Vast.ai / college cluster)
+
+## Fastest path: Modal ($30 free credit a month)
+Everything below (vLLM setup, presets, cost guards) is automated in `scripts/modal_app.py`.
+
+```bash
+pip install modal
+modal setup                       # one-time browser login
+modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
+```
+
+| Preset | What it runs | Suggested limit (A10G) | Approx. cost |
+|---|---|---|---|
+| `gate1` | Cold vs pre-warmed resume latency | 0.5 h | ~$0.70 |
+| `pilot` | All 4 policies, 2 jobs each | 1.5 h | ~$2 |
+| `e2` | One agent at a time, long repo, 3 repeats | 5 h | ~$7 |
+| `e3` | Concurrency 2/4/8 with a small KV pool | 5 h | ~$7 |
+| `e5` | Ablations (budget, LLM summary, kept turns) | 4 h | ~$6 |
+
+- **Run them one at a time, in this order.** Stop and look at the results after `gate1` and `pilot`.
+- `--max-hours` is a hard limit, so a bug can't drain the credit.
+- Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
+- If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.
+- The costs above are rough, at about $1.10/h for the A10G plus CPU and memory. Check modal.com/pricing and your billing page after `gate1`.
+- **Every experiment in the paper must use the same GPU type and model.** Don't mix A10G and L4 results in one table.
 
 Everything below is ready in code. Only these steps need the GPU. Run them in order, and stop at a gate if it fails.
 

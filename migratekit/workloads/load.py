@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
@@ -104,6 +105,8 @@ def run_load(specs: list[JobSpec], cfg: LoadConfig, concurrency: int, run_id: st
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
     tracer = Tracer(cfg.out_dir / "trace.jsonl")
     t0 = time.time()
+    done: list[JobResult] = []
+    lock = threading.Lock()
 
     def one(i_spec):
         i, spec = i_spec
@@ -111,13 +114,18 @@ def run_load(specs: list[JobSpec], cfg: LoadConfig, concurrency: int, run_id: st
         if delay > 0:
             time.sleep(delay)
         r = run_job(spec, cfg, tracer, run_id)
+        with lock:
+            # Saved after every job, so a run cut short (time limit, lost
+            # machine) keeps every job that finished.
+            done.append(r)
+            write_results(done, cfg.out_dir / "jobs.csv")
         log(f"  {spec.job_id}: {'SUCCESS' if r.success else 'fail'} {r.stop_reason or r.error} "
             f"steps={r.steps} compactions={r.compactions} jct={r.jct_s:.0f}s")
         return r
 
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         results = list(pool.map(one, enumerate(specs)))
-    write_results(results, cfg.out_dir / "jobs.csv")
+    write_results(results, cfg.out_dir / "jobs.csv")   # final file in job order
     return results
 
 

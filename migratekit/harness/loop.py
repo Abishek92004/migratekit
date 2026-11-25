@@ -245,6 +245,7 @@ class AgentLoop:
     def _emit_compaction(self, step: int, start: float, trigger: str, before: int,
                          after: int, overlapped: bool, warmed: bool, bg_s: float,
                          stall_s: float) -> None:
+        self.compaction.last_after_tokens = after   # the next one waits for growth
         self.tracer.emit(CompactionEvent(
             run_id=self.run_id, agent_id=self.agent_id,
             parent_agent_id=self.parent_agent_id, step=step,

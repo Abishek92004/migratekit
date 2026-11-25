@@ -72,15 +72,26 @@ def render_rules(old: list[dict[str, Any]], max_result_chars: int = 300) -> str:
     return "\n".join(lines)
 
 
+MAX_NOTE_CHARS = 3000   # notes keep only their newest lines, so they cannot pile up
+MIN_SHRINK = 0.8        # a compaction must cut the history to at most 80% of its size
+
+
 def compact_messages(
     messages: list[dict[str, Any]], keep_last_turns: int = 2, notes: str | None = None,
+    max_note_chars: int = MAX_NOTE_CHARS,
 ) -> list[dict[str, Any]] | None:
-    """[task, note, recent turns...], or None if there is nothing old enough to fold."""
+    """[task, note, recent turns...], or None if there is nothing old enough to fold
+    or the result would not be meaningfully smaller."""
     task, old, recent = split_for_compaction(messages, keep_last_turns)
     if not old:
         return None
     note = notes if notes is not None else render_rules(old)
-    return [task, {"role": "user", "content": NOTE_PREFIX + note}] + recent
+    if len(note) > max_note_chars:
+        note = "...[older notes dropped]\n" + note[-max_note_chars:].split("\n", 1)[-1]
+    new = [task, {"role": "user", "content": NOTE_PREFIX + note}] + recent
+    if estimate_tokens(new) > MIN_SHRINK * estimate_tokens(messages):
+        return None
+    return new
 
 
 def summary_request(messages: list[dict[str, Any]], keep_last_turns: int):
@@ -121,6 +132,14 @@ class CompactionPolicy:
     budget_tokens: int = 16_000
     warmup: bool = False
     predictor: ToolDurationPredictor = field(default_factory=ToolDurationPredictor)
+    # Compact again only after the context has grown this much since the last
+    # compaction. Without it, a budget below the context's floor (system + tools
+    # + task + kept turns) compacts every step and wipes the agent's memory.
+    min_growth: float = 1.25
+    last_after_tokens: int | None = None
+
+    def grown(self, ctx_tokens: int) -> bool:
+        return self.last_after_tokens is None or ctx_tokens >= self.min_growth * self.last_after_tokens
 
     def before_call(self, ctx_tokens: int, pressure: float | None) -> str | None:
         """Trigger for a blocking compaction right before an LLM call."""
@@ -141,7 +160,7 @@ class BlockingCompaction(CompactionPolicy):
     name: str = "blocking"
 
     def before_call(self, ctx_tokens, pressure):
-        return "budget" if ctx_tokens > self.budget_tokens else None
+        return "budget" if ctx_tokens > self.budget_tokens and self.grown(ctx_tokens) else None
 
 
 @dataclass
@@ -154,7 +173,7 @@ class ShadowCompaction(CompactionPolicy):
     min_pressure_tokens: int = 4_000  # tiny contexts are not worth compacting
 
     def during_tools(self, ctx_tokens, predicted_wait_s, pressure):
-        if predicted_wait_s < self.min_wait_s:
+        if predicted_wait_s < self.min_wait_s or not self.grown(ctx_tokens):
             return None
         if ctx_tokens >= self.soft_ratio * self.budget_tokens:
             return "budget_soft"
@@ -165,7 +184,7 @@ class ShadowCompaction(CompactionPolicy):
 
     def before_call(self, ctx_tokens, pressure):
         # No wait came along in time: fall back to a blocking compaction.
-        return "budget_hard" if ctx_tokens > self.budget_tokens else None
+        return "budget_hard" if ctx_tokens > self.budget_tokens and self.grown(ctx_tokens) else None
 
 
 def make_policy(name: str, **kw) -> CompactionPolicy:
