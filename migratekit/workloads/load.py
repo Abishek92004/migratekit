@@ -76,7 +76,8 @@ def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobR
             shutil.rmtree(work)
         shutil.copytree(cfg.repo, work)
         before = protected_snapshot(work)
-        rt = RepoTools(work, runner=cfg.runner_factory())
+        runner = cfg.runner_factory()
+        rt = RepoTools(work, runner=runner)
         loop = AgentLoop(
             client=cfg.client_factory(), tools=ToolRegistry(build_tools(rt)), tracer=tracer,
             run_id=run_id, agent_id=spec.job_id, system=worker_system(cfg.use_hints),
@@ -89,7 +90,9 @@ def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobR
         res.stop_reason, res.steps, res.compactions = out.stop_reason, out.steps, out.compactions
         res.tokens_in, res.tokens_out = out.total_input_tokens, out.total_output_tokens
         res.end_ts = time.time()  # job time ends with the agent; refereeing is not counted
-        res.tests_passed = rt.run_tests("").startswith("PASSED")
+        # The referee skips any emulated test wait (DelayedRunner): it is not agent time.
+        referee = RepoTools(work, runner=getattr(runner, "inner", runner))
+        res.tests_passed = referee.run_tests("").startswith("PASSED")
         res.tampered = protected_snapshot(work) != before
         res.success = res.tests_passed and not res.tampered
     except Exception as e:  # noqa: BLE001 - one failed job must not stop the experiment

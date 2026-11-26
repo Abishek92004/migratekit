@@ -101,3 +101,19 @@ def test_run_tests_rejects_bad_target(repo):
 def test_build_tools_wires_every_tool(repo):
     names = [t.name for t in build_tools(make(repo))]
     assert names == ["list_dir", "read_file", "search", "write_file", "replace_in_file", "run_tests"]
+
+def test_replace_not_found_shows_closest_text(repo):
+    rt = make(repo)
+    with pytest.raises(ValueError) as e:
+        rt.replace_in_file("app/main.py", "y =  2", "y = 3")
+    assert "not found" in str(e.value) and "2| y = 2" in str(e.value)
+
+
+def test_delayed_runner_adds_wait_and_referee_can_skip_it(repo):
+    import time
+    from migratekit.repo_tools import DelayedRunner
+    inner = FakeRunner()
+    runner = DelayedRunner(inner, 0.2)
+    t0 = time.time()
+    assert make(repo, runner).run_tests().startswith("PASSED")
+    assert time.time() - t0 >= 0.2 and runner.inner is inner

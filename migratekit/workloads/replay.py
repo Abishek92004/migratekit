@@ -102,9 +102,12 @@ def _send(client: Any, model: str, prompt: list[int], max_tokens: int) -> dict:
         if ttft is None and chunk.choices and chunk.choices[0].text:
             ttft = time.time() - t0
     details = getattr(usage, "prompt_tokens_details", None)
+    latency = time.time() - t0
     return {
-        "latency_s": time.time() - t0,
-        "ttft_s": ttft,
+        "latency_s": latency,
+        # A token can decode to empty text (e.g. half a character); then the first
+        # visible text never arrives and latency is the closest measure.
+        "ttft_s": ttft if ttft is not None else latency,
         "prompt_tokens": getattr(usage, "prompt_tokens", len(prompt)),
         "completion_tokens": getattr(usage, "completion_tokens", None),
         "cached_tokens": getattr(details, "cached_tokens", None) if details else None,

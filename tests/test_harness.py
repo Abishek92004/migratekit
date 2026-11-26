@@ -85,3 +85,27 @@ def test_checkpoint_and_resume(tmp_path):
     result = second.run("2+3?")        # resumes from the checkpoint
     assert result.stop_reason == "done"
     assert result.steps == 2           # 1 step before the crash + 1 after
+
+def test_repeated_call_gets_a_note_then_stops_as_stuck(tmp_path):
+    def fail(a, b):
+        raise ValueError("no match")
+
+    bad = Tool("add", "Add", ADD_SCHEMA, fail)
+    same = [resp(calls=[ToolCall(f"t{i}", "add", {"a": 1, "b": 1})]) for i in range(20)]
+    result = make_loop(tmp_path, same, [bad], max_steps=30, stuck_limit=4).run("loop")
+    assert result.stop_reason == "stuck" and result.steps == 4
+    outputs = [m["content"][0]["content"] for m in result.messages if m["role"] == "user"
+               and isinstance(m["content"], list)]
+    assert "[harness]" not in outputs[0] and "3 times in a row" in outputs[2]
+
+
+def test_different_calls_reset_the_repeat_count(tmp_path):
+    add = Tool("add", "Add", ADD_SCHEMA, lambda a, b: a + b)
+    calls = [resp(calls=[ToolCall(f"t{i}", "add", {"a": i % 2, "b": 1})]) for i in range(6)]
+    result = make_loop(tmp_path, calls + [resp(text="ok")], [add], stuck_limit=2).run("x")
+    assert result.stop_reason == "done"
+
+
+def test_forced_final_step_reports_max_steps(tmp_path):
+    result = make_loop(tmp_path, [resp(text="best effort")], [], max_steps=1).run("x")
+    assert result.stop_reason == "max_steps"

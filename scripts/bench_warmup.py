@@ -41,7 +41,8 @@ def main() -> None:
 
     from openai import OpenAI
     client = OpenAI(base_url=args.base_url, api_key=os.getenv("VLLM_API_KEY", "EMPTY"))
-    print(f"{'L':>7} {'cold TTFT':>10} {'warm TTFT':>10} {'full TTFT':>10} {'cold/warm':>10} {'warm cached':>12}")
+    print(f"{'L':>7} {'cold TTFT':>10} {'warm TTFT':>10} {'full TTFT':>10} {'cold/warm':>10} {'warm cached':>12}",
+          flush=True)
     for L in [int(x) for x in args.lengths.split(",")]:
         cold, warm, full, cached = [], [], [], []
         for r in range(args.repeats):
@@ -65,7 +66,7 @@ def main() -> None:
         c, w, f = statistics.median(cold), statistics.median(warm), statistics.median(full)
         cache = statistics.median(x for x in cached if x is not None) if any(
             x is not None for x in cached) else float("nan")
-        print(f"{L:>7} {c:>10.3f} {w:>10.3f} {f:>10.3f} {c / w:>10.1f} {cache:>12.0f}")
+        print(f"{L:>7} {c:>10.3f} {w:>10.3f} {f:>10.3f} {c / w:>10.1f} {cache:>12.0f}", flush=True)
 
 
 if __name__ == "__main__":

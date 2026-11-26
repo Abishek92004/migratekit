@@ -27,7 +27,7 @@ load_dotenv(override=True)
 from migratekit.agents.worker import WORKER_TASK
 from migratekit.config import model_for
 from migratekit.harness import client_from_env
-from migratekit.repo_tools import DockerRunner, LocalRunner
+from migratekit.repo_tools import DelayedRunner, DockerRunner, LocalRunner
 from migratekit.serving.vllm_metrics import MetricsPoller
 from migratekit.workloads.load import JobSpec, LoadConfig, run_load
 from migratekit.workloads.longrepo import LONG_TASK, generate
@@ -52,6 +52,8 @@ def main() -> None:
     ap.add_argument("--keep-turns", type=int, default=2)
     ap.add_argument("--max-steps", type=int, default=60)
     ap.add_argument("--runner", choices=["docker", "local"], default="docker")
+    ap.add_argument("--test-latency", type=float, default=0.0,
+                    help="extra seconds added to every run_tests call (emulates slower suites)")
     ap.add_argument("--metrics", action="store_true", help="poll vLLM /metrics (KV pressure)")
     ap.add_argument("--no-hints", action="store_true")
     ap.add_argument("--retries", type=int, default=6, help="LLM call attempts")
@@ -74,7 +76,9 @@ def main() -> None:
     model = os.getenv("MIGRATEKIT_VLLM_MODEL", model_for("worker")) if backend == "vllm" \
         else model_for("worker")
     base_url = os.getenv("MIGRATEKIT_VLLM_URL", "http://localhost:8000/v1")
-    runner_factory = LocalRunner if args.runner == "local" else DockerRunner
+    base_runner = LocalRunner if args.runner == "local" else DockerRunner
+    runner_factory = (lambda: DelayedRunner(base_runner(), args.test_latency)) \
+        if args.test_latency > 0 else base_runner
     policy_kw = {"budget_tokens": args.budget, "strategy": args.strategy,
                  "keep_last_turns": args.keep_turns}
     (root / "config.json").write_text(json.dumps(

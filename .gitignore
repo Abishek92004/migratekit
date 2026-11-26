@@ -9,3 +9,4 @@ results_*.log
 traces/
 kaggle/migratekit_src.zip
 results_modal/
+results_kaggle/

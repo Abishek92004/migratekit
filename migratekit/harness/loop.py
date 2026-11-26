@@ -24,13 +24,21 @@ FINAL_NOTE = (
     "\n\nThis is your final step. Do not call any tools. "
     "Give your best final answer now, using what you have learned."
 )
+# Small open models can get stuck sending the same tool call over and over (seen
+# in the Kaggle pilot: one failing edit 51 times in a row). From the second repeat
+# the result carries this note; at stuck_limit repeats the run stops as "stuck".
+REPEAT_NOTE = (
+    "\n\n[harness] You have made this exact call {n} times in a row. It will give the "
+    "same result again. Do something different: read_file to see the file's current "
+    "text, then edit what is actually there, or use write_file for the whole file."
+)
 
 
 @dataclass
 class RunResult:
     final_text: str
     steps: int
-    stop_reason: str            # "done" | "max_steps" | "token_budget"
+    stop_reason: str            # "done" | "max_steps" | "token_budget" | "stuck"
     total_input_tokens: int
     total_output_tokens: int
     messages: list[dict[str, Any]]
@@ -114,6 +122,8 @@ class AgentLoop:
         retry_base_delay_s: float = 2.0,
         compaction: CompactionPolicy | None = None,
         pressure_fn: Callable[[], float | None] | None = None,
+        repeat_warn: int = 2,
+        stuck_limit: int = 6,
     ):
         self.client = client
         self.tools = tools
@@ -133,6 +143,10 @@ class AgentLoop:
         self._last_prompt_tokens: int | None = None  # size of the latest step prompt
         self._mark = 0                               # len(messages) at the latest step call
         self._extra_in = self._extra_out = 0         # tokens spent on warm-up/summary calls
+        self.repeat_warn = repeat_warn
+        self.stuck_limit = stuck_limit
+        self._last_call: tuple[str, str] | None = None
+        self._repeats = 0                            # identical tool calls in a row
 
     # ---- checkpoints -------------------------------------------------
     def _save(self, messages: list[dict[str, Any]]) -> None:
@@ -337,7 +351,7 @@ class AgentLoop:
 
             if not resp.tool_calls:
                 self._save(messages)
-                return result("done")
+                return result("max_steps" if final else "done")
 
             shadow = None
             if self.compaction and step < self.max_steps - 1:
@@ -348,6 +362,11 @@ class AgentLoop:
                 t0 = time.time()
                 output, ok = self.tools.execute(call.name, call.input)
                 t1 = time.time()
+                key = (call.name, _hash(call.input))
+                self._repeats = self._repeats + 1 if key == self._last_call else 1
+                self._last_call = key
+                if self._repeats >= self.repeat_warn:
+                    output += REPEAT_NOTE.format(n=self._repeats)
                 if self.compaction:
                     self.compaction.predictor.observe(call.name, t1 - t0)
                 self.tracer.emit(ToolCallEvent(
@@ -364,6 +383,7 @@ class AgentLoop:
                     "content": output, "is_error": not ok,
                 })
             results_msg = {"role": "user", "content": results}
+            stuck = self._repeats >= self.stuck_limit
 
             if shadow is not None:
                 bg, before, trigger = shadow
@@ -384,9 +404,13 @@ class AgentLoop:
                     self._mark = len(new)
                     compactions += 1
                     self._save(messages)
+                    if stuck:
+                        return result("stuck")
                     continue
                 if bg.error is not None:
                     print(f"[{self.agent_id}] step {step}: shadow compaction failed "
                           f"({type(bg.error).__name__}: {str(bg.error)[:150]})", flush=True)
             messages.append(results_msg)
             self._save(messages)
+            if stuck:
+                return result("stuck")

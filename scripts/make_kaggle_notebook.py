@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 
 MODEL = "Qwen/Qwen3-8B-AWQ"   # 4-bit, about 6 GB: leaves about 8 GB of a T4 for the KV cache
+# Qwen/Qwen3-14B-AWQ (about 10 GB) uses tools more reliably but leaves only ~3 GB of KV
+# cache on one T4; lower --max-model-len to 16384 if you try it there.
 
 CELLS = [
     ("markdown", """# MigrateKit pilot on a free Kaggle GPU
@@ -74,7 +76,7 @@ else:
 - Write down the metric names printed above; `migratekit/serving/vllm_metrics.py` must know them."""),
 
     ("code", """# Gate 1: is a pre-warmed compacted context faster to resume than a cold one?
-!python -m scripts.bench_warmup --model $MODEL --lengths 2000,4000,8000 --full-ratio 3 --repeats 3 \\
+!python -u -m scripts.bench_warmup --model $MODEL --lengths 2000,4000,8000 --full-ratio 3 --repeats 3 \\
     | tee /kaggle/working/gate1.txt"""),
 
     ("markdown", """**Gate 1 passes** if `cold/warm` is clearly above 1 (aim for 3x or more at 8000) and
@@ -85,17 +87,16 @@ would not show anything useful."""),
 os.environ.update(
     MIGRATEKIT_BACKEND='vllm', MIGRATEKIT_VLLM_MODEL=MODEL,
     MIGRATEKIT_VLLM_URL='http://localhost:8000/v1', MIGRATEKIT_RUNNER='local',
-    MIGRATEKIT_VLLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}',
-)
-!python -m scripts.run_load --groups 1 --jobs 2 --concurrency 2 --runner local --metrics \\
-    --policies none,blocking,shadow,shadow_nowarm --budget 8000 --max-steps 60 \\
-    --retries 3 --retry-delay 2 --name pilot_kaggle 2>&1 | tail -40"""),
+)   # sampling and thinking-off come from DEFAULT_VLLM_BODY in openai_compat.py
+!python -u -m scripts.run_load --groups 1 --jobs 2 --concurrency 2 --runner local --metrics \\
+    --policies none,blocking,shadow,shadow_nowarm --budget 8000 --max-steps 60 --test-latency 10 \\
+    --retries 3 --retry-delay 2 --name pilot_kaggle 2>&1 | tee /kaggle/working/pilot.log"""),
 
     ("code", """!python -m scripts.summarize_results results/pilot_kaggle
 !python -m scripts.replay_traces extract "results/pilot_kaggle/*/trace.jsonl" --out results/pilot_kaggle/traj.jsonl"""),
 
     ("code", """# Pack everything to download (Output panel → results.zip).
-for f in ['vllm.log', 'gate1.txt']:
+for f in ['vllm.log', 'gate1.txt', 'pilot.log']:
     if os.path.exists('/kaggle/working/' + f):
         shutil.copy('/kaggle/working/' + f, 'results/')
 shutil.make_archive('/kaggle/working/results', 'zip', 'results')

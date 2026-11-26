@@ -172,13 +172,22 @@ def GroqClient(model: str = "openai/gpt-oss-120b") -> OpenAICompatClient:
     )
 
 
+# Qwen3 without thinking, with the sampling Qwen recommends for that mode, plus the
+# mild repetition penalty Qwen2.5 ships with. A strong presence penalty would hurt
+# code, which must repeat names. Other models ignore chat_template_kwargs they lack.
+DEFAULT_VLLM_BODY = {
+    "chat_template_kwargs": {"enable_thinking": False},
+    "temperature": 0.7, "top_p": 0.8, "top_k": 20, "repetition_penalty": 1.05,
+}
+
+
 def VLLMClient(model: str, base_url: str | None = None, stream: bool = True) -> OpenAICompatClient:
     """A self-hosted vLLM (or SGLang) server. Start vLLM with prefix caching on and
     --enable-prompt-tokens-details so responses report cached prompt tokens.
 
-    MIGRATEKIT_VLLM_EXTRA_BODY (JSON) is added to every request, e.g.
-    '{"chat_template_kwargs": {"enable_thinking": false}}' turns off Qwen3 thinking."""
-    extra = os.getenv("MIGRATEKIT_VLLM_EXTRA_BODY")
+    Every request carries DEFAULT_VLLM_BODY, or MIGRATEKIT_VLLM_EXTRA_BODY (JSON)
+    instead when it is set ('{}' sends nothing extra)."""
+    extra = os.getenv("MIGRATEKIT_VLLM_EXTRA_BODY") or json.dumps(DEFAULT_VLLM_BODY)
     return OpenAICompatClient(
         model=model,
         base_url=base_url or os.getenv("MIGRATEKIT_VLLM_URL", "http://localhost:8000/v1"),

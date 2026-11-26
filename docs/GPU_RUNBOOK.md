@@ -12,12 +12,20 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
 | Preset | What it runs | Suggested limit (A10G) | Approx. cost |
 |---|---|---|---|
 | `gate1` | Cold vs pre-warmed resume latency | 0.5 h | ~$0.70 |
-| `pilot` | All 4 policies, 2 jobs each | 1.5 h | ~$2 |
+| `pilot` ×2 | All 4 policies, 2 jobs each: once with Qwen3-8B-AWQ, once with `--model Qwen/Qwen3-14B-AWQ` | 1.5 h each | ~$4 |
 | `e2` | One agent at a time, long repo, 3 repeats | 5 h | ~$7 |
 | `e3` | Concurrency 2/4/8 with a small KV pool | 5 h | ~$7 |
+| `wait` | Tool-wait sweep: test time 0/5/15/30 s, blocking vs shadow | 3 h | ~$4 |
 | `e5` | Ablations (budget, LLM summary, kept turns) | 4 h | ~$6 |
 
 - **Run them one at a time, in this order.** Stop and look at the results after `gate1` and `pilot`.
+- Together that is about $29, which is right at the $30 credit. If money runs short, cut `e5` to fewer settings or run it on Kaggle.
+- **Choosing the model:** after both pilots, keep whichever model actually completes migrations (success > 0 and few "stuck" jobs). Use that one model for every later preset.
+- All load presets except `wait` add `--test-latency 10`, an emulated 10 s test suite (our generated repo tests in ~1.5 s). The paper must state this. The `wait` preset shows how results change with the wait length.
+- **What the Kaggle T4 pilot (26 Nov) found:**
+  - Gate 1 passed: cold/warm was 3.9× / 6.0× / 11.7× at 2K / 4K / 8K tokens.
+  - The 8B agent looped on one failing edit and went 0/8.
+  - Fixes since then: a stuck-loop guard (a note after 2 identical calls, stop at 6), an edit error that shows the closest matching lines, Qwen's recommended sampling, and the test-wait emulation.
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.

@@ -7,6 +7,7 @@ One-time setup on the laptop:
 Run a preset (each one starts vLLM, runs its commands and downloads a results zip):
     modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
     modal run scripts/modal_app.py --preset pilot --gpu A10G --max-hours 1.5
+    modal run scripts/modal_app.py --preset pilot --gpu A10G --max-hours 1.5 --model Qwen/Qwen3-14B-AWQ
     modal run scripts/modal_app.py --preset e2    --gpu A10G --max-hours 5
 
 Cost guards: --max-hours is a hard limit (Modal stops the container); before each
@@ -39,7 +40,7 @@ APPROX_RATE = {"T4": 0.59, "L4": 0.80, "A10G": 1.10, "L40S": 1.95,
                "A100-40GB": 2.10, "A100-80GB": 2.50, "H100": 3.95}
 
 # Never upload secrets, local results, traces or the virtualenv.
-SKIP_PARTS = {".venv", ".git", "traces", "results", "results_modal", "kaggle", "__pycache__",
+SKIP_PARTS = {".venv", ".git", "traces", "results", "results_modal", "results_kaggle", "kaggle", "__pycache__",
               ".pytest_cache", ".obsidian"}
 SKIP_NAMES = {".env", "CLAUDE_CODE_CONTEXT.txt"}
 
@@ -62,7 +63,8 @@ results_vol = modal.Volume.from_name("migratekit-results", create_if_missing=Tru
 app = modal.App("migratekit", image=image)
 
 # ---- experiment presets -------------------------------------------------------
-LOAD = "python -m scripts.run_load --runner local --metrics --retries 3 --retry-delay 2"
+LOAD = "python -u -m scripts.run_load --runner local --metrics --retries 3 --retry-delay 2"
+WAIT = "--test-latency 10"     # standard emulated test-suite time; the "wait" preset sweeps it
 POLICIES = "--policies none,blocking,shadow,shadow_nowarm"
 SUMMARY = "python -m scripts.summarize_results results/{name}"
 YARN_64K = json.dumps({"rope_scaling": {"rope_type": "yarn", "factor": 2.0,
@@ -76,21 +78,28 @@ def _load(name: str, args: str) -> list[str]:
 PRESETS: dict[str, dict] = {
     # Gate 1: cold vs pre-warmed resume latency. About 15 minutes.
     "gate1": {"max_len": 32768, "gpu_mem": 0.90, "cmds": [
-        "python -m scripts.bench_warmup --model {model} --lengths 2000,4000,8000,12000 "
+        "python -u -m scripts.bench_warmup --model {model} --lengths 2000,4000,8000,12000 "
         "--full-ratio 2.5 --repeats 5 | tee results/gate1_{tag}.txt"]},
-    # Pilot: every policy end to end, 2 jobs each. About 1 hour.
+    # Pilot: every policy end to end, 2 jobs each. About 1 hour. Run it once per
+    # candidate model (--model) and keep the one whose success rate is usable.
     "pilot": {"max_len": 32768, "gpu_mem": 0.90, "cmds":
               _load("pilot_{tag}", f"--groups 1 --jobs 2 --concurrency 2 {POLICIES} "
-                                   "--budget 8000 --max-steps 60")},
+                                   f"--budget 8000 --max-steps 60 {WAIT}")},
     # E2: one agent at a time on the long repo (contexts up to ~60K). About 4-5 hours.
     "e2": {"max_len": 65536, "gpu_mem": 0.90, "hf_overrides": YARN_64K, "cmds":
            _load("e2_{tag}", f"--groups 3 --jobs 3 --concurrency 1 --repeats 3 {POLICIES} "
-                             "--budget 16000 --max-steps 100")},
+                             f"--budget 16000 --max-steps 100 {WAIT}")},
     # E3: concurrency sweep with a small KV pool (memory pressure). About 4-5 hours.
     "e3": {"max_len": 32768, "gpu_mem": 0.60, "cmds": [
         c for n in (2, 4, 8) for c in _load(
             f"e3_c{n}_{{tag}}", f"--groups 1 --jobs 8 --concurrency {n} {POLICIES} "
-                                "--budget 8000 --max-steps 60")]},
+                                f"--budget 8000 --max-steps 60 {WAIT}")]},
+    # Tool-wait sweep: how the benefit depends on test-suite time. About 2-3 hours.
+    "wait": {"max_len": 32768, "gpu_mem": 0.90, "cmds": [
+        c for s in (0, 5, 15, 30) for c in _load(
+            f"wait_{s}s_{{tag}}", "--groups 1 --jobs 3 --concurrency 3 "
+                                  "--policies blocking,shadow --budget 8000 --max-steps 60 "
+                                  f"--test-latency {s}")]},
     # E5: ablations of ShadowCompact's knobs against blocking. About 3-4 hours.
     "e5": {"max_len": 32768, "gpu_mem": 0.90, "cmds": [
         c for name, extra in (("b6k", "--budget 6000"), ("b12k", "--budget 12000"),
@@ -98,7 +107,8 @@ PRESETS: dict[str, dict] = {
                               ("keep1", "--budget 8000 --keep-turns 1"),
                               ("keep4", "--budget 8000 --keep-turns 4"))
         for c in _load(f"e5_{name}_{{tag}}", "--groups 2 --jobs 3 --concurrency 1 "
-                                             f"--policies blocking,shadow --max-steps 80 {extra}")]},
+                                             f"--policies blocking,shadow --max-steps 80 "
+                                             f"{WAIT} {extra}")]},
 }
 
 
@@ -160,8 +170,7 @@ def run_preset(preset: str, gpu: str, max_hours: float, model: str) -> bytes:
     os.environ.update(
         MIGRATEKIT_BACKEND="vllm", MIGRATEKIT_VLLM_MODEL=model,
         MIGRATEKIT_VLLM_URL="http://localhost:8000/v1", MIGRATEKIT_RUNNER="local",
-        MIGRATEKIT_VLLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}',
-    )
+    )   # sampling and thinking-off come from DEFAULT_VLLM_BODY in openai_compat.py
     p = PRESETS[preset]
     env = subprocess.run("nvidia-smi; pip show vllm | head -2; python --version", shell=True,
                          capture_output=True, text=True).stdout

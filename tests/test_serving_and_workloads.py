@@ -102,3 +102,11 @@ def test_load_generator_end_to_end_with_fake_model(tmp_path):
 def test_mean_ci():
     m, ci = mean_ci([10, 12, 14])
     assert m == 12 and 4.9 < ci < 5.0
+
+
+def test_vllm_client_default_body_and_override(monkeypatch):
+    from migratekit.harness.openai_compat import DEFAULT_VLLM_BODY, VLLMClient
+    monkeypatch.delenv("MIGRATEKIT_VLLM_EXTRA_BODY", raising=False)
+    assert VLLMClient("m").extra_body == DEFAULT_VLLM_BODY
+    monkeypatch.setenv("MIGRATEKIT_VLLM_EXTRA_BODY", "{}")
+    assert VLLMClient("m").extra_body is None or VLLMClient("m").extra_body == {}

@@ -6,10 +6,12 @@ the safety rules live; Step 3b exposes these same functions through MCP servers.
 from __future__ import annotations
 
 import ast
+import difflib
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -30,6 +32,23 @@ PROTECTED_FILENAMES = {"conftest.py", "pytest.ini"}
 
 class GuardrailError(Exception):
     """An action broke a safety rule. The message goes back to the model."""
+
+
+def _closest_lines(text: str, old: str, context: int = 2, max_lines: int = 15) -> str:
+    """The part of the file that looks most like `old`, with line numbers, so the
+    model can copy the real text instead of guessing again."""
+    want = next((ln.strip() for ln in old.splitlines() if ln.strip()), "")
+    lines = text.splitlines()
+    if not want or not lines:
+        return "Use read_file to see the current text."
+    scores = [difflib.SequenceMatcher(None, want, ln.strip()).ratio() for ln in lines]
+    best = max(range(len(lines)), key=scores.__getitem__)
+    if scores[best] < 0.5:
+        return "Nothing similar is in the file. Use read_file to see the current text."
+    start = max(0, best - context)
+    end = min(len(lines), best + len(old.splitlines()) + context, start + max_lines)
+    shown = "\n".join(f"{n + 1:>4}| {lines[n]}" for n in range(start, end))
+    return f"The closest text in the file (lines {start + 1}-{end}):\n{shown}"
 
 
 class SandboxRunner(Protocol):
@@ -136,6 +155,24 @@ class LocalRunner:
         return proc.returncode, proc.stdout + proc.stderr
 
 
+class DelayedRunner:
+    """Adds a fixed wait to every test run.
+
+    Our generated repos test in about 1.5 s, while real projects' suites take tens of
+    seconds to minutes. The experiments sweep this wait (run_load --test-latency) to
+    show how the benefit of overlapping work with tool waits depends on their length.
+    """
+
+    def __init__(self, inner: SandboxRunner, extra_s: float):
+        self.inner = inner
+        self.extra_s = extra_s
+
+    def run(self, repo_root: Path, target: str | None) -> tuple[int, str]:
+        result = self.inner.run(repo_root, target)
+        time.sleep(self.extra_s)
+        return result
+
+
 def default_runner() -> SandboxRunner:
     """MIGRATEKIT_RUNNER=docker (default) or local (MIGRATEKIT_TEST_PYTHON picks the
     interpreter). MCP servers inherit the environment, so they follow it too."""
@@ -238,7 +275,12 @@ class RepoTools:
             raise ValueError(f"Not a file: {path}")
         text = p.read_text(encoding="utf-8")
         count = text.count(old)
-        if count != 1:
+        if count == 0:
+            raise ValueError(
+                "'old' was not found in the file; it may have changed since you read it. "
+                + _closest_lines(text, old)
+            )
+        if count > 1:
             raise ValueError(
                 f"'old' must match exactly once, but it matched {count} times. "
                 "Include more surrounding text to make it unique."
