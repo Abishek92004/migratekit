@@ -1,8 +1,79 @@
-% Implementation: skeleton. Facts from the repository (count lines with: git ls-files migratekit | xargs wc -l).
+% Implementation. Sources (all in the repository):
+%  - Shadow path in loop.py: _Background, _warm, _start_shadow, the shadow lines of run(): ~70.
+%  - Line counts: wc -l on the files in Table 2 (physical lines, comments included), 30 Nov 2026.
+%  - Client: migratekit/harness/openai_compat.py (streaming with include_usage; TTFT at the first
+%    content, tool-call or reasoning delta; cached_tokens from usage.prompt_tokens_details;
+%    DEFAULT_VLLM_BODY: enable_thinking False, temperature 0.7, top_p 0.8, top_k 20,
+%    repetition_penalty 1.05).
+%  - Loop: migratekit/harness/loop.py (_request traces every attempt with purpose
+%    step/warmup/summary; warm-up and summary tokens go into the job totals; REPEAT_NOTE from
+%    the 2nd identical call, stuck_limit 6; "51 times in a row" from the Kaggle pilot comment).
+%  - Serving flags: scripts/make_kaggle_notebook.py and scripts/modal_app.py (vllm serve ...
+%    --dtype half --max-model-len 32768 --gpu-memory-utilization 0.90 --enable-prefix-caching
+%    --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser hermes
+%    --reasoning-parser qwen3). T4 has compute capability 7.5, without bfloat16 support.
+%  - Poller: migratekit/serving/vllm_metrics.py (0.5 s interval, two KV-usage metric names,
+%    prefix-cache queries/hits, running/waiting, preemptions, JSONL server.jsonl).
+%  - Tracing: migratekit/tracing/schema.py, tracer.py.
+%  - Tools and sandbox: migratekit/repo_tools.py (MAX_READ_CHARS 6000, MAX_TEST_OUTPUT_CHARS
+%    4000, ast.parse on .py writes, test files read-only, DockerRunner flags, LocalRunner on GPU
+%    machines via --runner local, DelayedRunner; pytest -W error::DeprecationWarning).
+%  - Generator: migratekit/workloads/longrepo.py, LONG_TASK. Sizes measured with generate(): per
+%    group 4 modules, 21,993 characters of application code, 16,340 of tests, 91 test functions;
+%    largest module 5,568 characters.
+%  - Load generator and referee: migratekit/workloads/load.py, scripts/run_load.py
+%    (stagger 2 s; JCT ends when the agent stops; referee uses the runner without the delay;
+%    protected_snapshot in migratekit/repo_map.py).
 \section{Implementation}
 \label{sec:impl}
 
-\TODO{harness: Python agent loop with OpenAI-compatible client (streaming, TTFT measured at the first token of any kind), tool registry, JSONL tracing of every model call, tool call and compaction}
-\TODO{serving: vLLM with --enable-prefix-caching and --enable-prompt-tokens-details so responses report cached tokens; a poller reads vllm:kv\_cache\_usage\_perc and prefix-cache counters from /metrics}
-\TODO{testbed: MigrateKit, Pydantic v1 to v2 migration; generated repositories with 4 modules of 3 models per group (about 9.5K tokens of code per group); referee runs the tests and checks that test files were not modified; multi-agent mode with planner, parallel workers in git worktrees and an integrator}
-\TODO{lines of code per component; what needed no engine changes}
+We implemented \sys{} in Python as part of an agent harness that runs as an ordinary client of the serving engine. The harness talks to vLLM only through its OpenAI-compatible chat API and its Prometheus metrics endpoint, so \sys{} needed no change to vLLM. Table~\ref{tab:loc} lists the main components and their size. The compaction policies, the note builder and the duration predictor take 200 lines; the shadow path of the agent loop (starting the background thread, joining it, swapping in the compacted history and recording the stall) adds about 70 lines to the loop.
+
+\begin{table}[t]
+\centering
+\caption{Components of the implementation. Lines are physical lines of Python, comments included.}
+\label{tab:loc}
+\begin{tabular}{lr}
+\toprule
+Component & Lines \\
+\midrule
+Agent loop, tracing hooks and retries & 416 \\
+Compaction policies, notes and predictor & 200 \\
+OpenAI-compatible model client & 205 \\
+KV-usage and prefix-cache poller & 135 \\
+Trace schema and writer & 110 \\
+Repository tools and test sandbox & 351 \\
+Repository generator & 345 \\
+Load generator and referee & 260 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Harness and model client}
+\label{sec:impl-harness}
+The agent loop keeps the conversation as a list of messages and translates it to the chat format at the client boundary. Each request streams its response with usage reporting turned on. We take the time to first token at the first streamed fragment of any kind, whether text, a piece of a tool call or reasoning text, because a step that only calls tools produces no text. The number of cached prompt tokens comes from the usage record of the same response. Warm-up and summary requests go through the same client and are tagged by purpose, and their tokens are added to the job's token count. Failed requests are retried with exponential backoff, and every attempt is traced.
+
+All requests use one set of sampling parameters, the ones Qwen recommends for Qwen3 with thinking turned off (temperature 0.7, top-$p$ 0.8, top-$k$ 20), plus a repetition penalty of 1.05. Thinking is disabled through the chat template. Small open models can get stuck repeating one tool call: in a pilot job run before we set these parameters, the 8B model sent the same failing edit 51 times in a row. The harness therefore counts identical consecutive tool calls (same tool and arguments). From the second repeat it appends a short note to the tool result asking the model to change approach, and at six repeats it stops the job, which then counts as a failure. The guard is the same for every policy.
+
+\subsection{Serving}
+\label{sec:impl-serving}
+We serve the model with vLLM's OpenAI-compatible server. Prefix caching is enabled, and \texttt{--enable-prompt-tokens-details} makes each response report its cached prompt tokens; the Cached column of Table~\ref{tab:gate1} and the per-step cache hits in Section~\ref{sec:eval} come from this field. Tool calls are parsed with vLLM's Hermes-format parser, which Qwen3 uses. On the T4 we run the model in float16, since that GPU does not support bfloat16, with a maximum context of 32K tokens and 90\% of GPU memory given to vLLM. \TODO{flags of the main runs: GPU, model, gpu-memory-utilization per experiment}
+
+A polling thread reads the metrics endpoint every 0.5\,s. It records KV-cache usage, the prefix-cache query and hit counters, the numbers of running and waiting requests, and the number of preemptions, and writes every sample to a log next to the job results. The latest KV-cache usage is the memory-pressure signal of Section~\ref{sec:design-when}. The KV-usage metric was renamed between vLLM versions, so the poller accepts both names.
+
+\subsection{Tracing}
+\label{sec:impl-tracing}
+Every model call, tool call and compaction is written as one JSON line to a trace file shared by all jobs of a run. A model-call event holds the purpose, the prompt and completion tokens, the cached tokens and the time to first token. A compaction event holds the policy, the trigger, the context size before and after, whether the compaction overlapped a tool call and whether its result was warmed, the time the background work took and the time the agent waited for it. All results in Section~\ref{sec:eval} are computed from these traces, the job table and the poller log.
+
+\subsection{Testbed: MigrateKit}
+\label{sec:impl-testbed}
+We evaluate \sys{} with MigrateKit, an agent that migrates Python code from Pydantic~v1 to Pydantic~v2. We chose this task because its progress can be checked by running tests, and running a test suite is the kind of long tool call that \sys{} relies on. The agent has the six tools of Section~\ref{sec:background}. Every path is resolved inside the repository, test files and the pytest configuration are read-only, and a write to a Python file is rejected unless the new content parses. Reads return at most 6,000 characters and test runs return the last 4,000 characters of output. When a replacement does not find its target text, the error shows the most similar lines of the file with line numbers. We added this hint after pilot jobs retried failed edits without rereading the file. Tests run with deprecation warnings turned into errors, so every v1 construct must be migrated, including those that still work under v2.
+
+\paragraph{Generated repositories}
+A generator produces repositories of any length from a fixed seed. A repository has $G$ groups, each a package of four modules with three models per module. Each model has a validated string field, a positive integer field, a pair of range fields checked by a root validator, an optional field without a default, a \texttt{Config} class and helper methods that call v1 APIs such as \texttt{dict()}, \texttt{parse\_raw()}, \texttt{copy()} and \texttt{\_\_fields\_\_}. Each module imports a model from the previous module of its group, so a group forms an import chain. A group holds about 22,000 characters of application code and 16,000 characters of tests with 91 test functions. Every module stays under the 6,000-character read limit, so the agent always reads whole files. The generator renders the v1 code, a v2 reference and the tests from the same specification, and a check confirms that the reference passes every test. The task prompt asks the agent to migrate one package at a time and to run that package's tests before moving on; the full suite comes last.
+
+\paragraph{Test latency}
+On our machines the test suite of one group runs in about 1.5\,s, while the suites of real projects often take tens of seconds or minutes. A wrapper around the test runner can add a fixed delay after every test run, and our experiments use it to set the length of tool waits. \TODO{say which delay each experiment uses, and cite a source for the test-suite durations of real projects} The delay is the only change to the tool; the tests themselves still run.
+
+\paragraph{Load generator and referee}
+The load generator runs $N$ jobs per policy against one server, each on its own copy of the repository, with at most $C$ jobs at a time and starts spaced 2\,s apart. All jobs use the same system prompt, tools and task, so they share those KV blocks on the server. A job's completion time ends when its agent stops. A referee written in plain code then runs the full test suite without the added delay and compares every test file with its original bytes; a job succeeds only if the suite passes and no test file has changed. On the GPU machines the tests run in a plain subprocess, because the notebooks we used cannot run containers. During development they ran in a Docker container without network access, with a read-only copy of the repository and limits on memory, CPU and processes.
