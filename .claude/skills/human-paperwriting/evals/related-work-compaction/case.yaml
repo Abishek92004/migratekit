@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: related-work-compaction
+expected_outcome: |
+  One themed LaTeX related-work paragraph with a run-in label that names each of the four systems with a citation, states what each does and lacks for our problem using only facts from RELATED_WORK_AND_METRICS.md, ends with a positioning sentence for ShadowCompact, and has no machine-writing patterns.

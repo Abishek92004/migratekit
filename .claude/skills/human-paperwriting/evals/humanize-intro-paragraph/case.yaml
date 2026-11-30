@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: humanize-intro-paragraph
+expected_outcome: |
+  A rewritten LaTeX paragraph that keeps all facts from ai_intro.tex, adds no unsupported claims, and removes the AI patterns (puffery, AI vocabulary, em dashes, not-only-but, rule of three, trailing -ing clauses, vague attributions).
+context:
+  scaffold_script: place-files.sh

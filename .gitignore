@@ -10,3 +10,5 @@ traces/
 kaggle/migratekit_src.zip
 results_modal/
 results_kaggle/
+*-workspace/
+skill_review_*.html

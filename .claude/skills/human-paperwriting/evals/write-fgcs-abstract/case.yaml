@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: write-fgcs-abstract
+expected_outcome: |
+  A LaTeX abstract of at most 250 words that follows context, problem, gap, system, mechanism, results; uses the real Gate 1 numbers with conditions; marks missing end-to-end numbers as TODOs instead of inventing them; and has no machine-writing patterns.
