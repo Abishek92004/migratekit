@@ -1,0 +1,79 @@
+% Design. Every mechanism and default below is in the code:
+%  migratekit/harness/compaction.py: ShadowCompaction (soft_ratio 0.6, min_wait_s 2.0,
+%    pressure_threshold 0.85, min_pressure_tokens 4000), CompactionPolicy (min_growth 1.25),
+%    compact_messages (MIN_SHRINK 0.8, MAX_NOTE_CHARS 3000), render_rules (results cut to
+%    300 chars, long arguments replaced by their length), ToolDurationPredictor (EMA alpha
+%    0.5, prior run_tests 5 s, unknown tools 0.1 s), SUMMARY_SYSTEM (notes under 250 words).
+%  migratekit/harness/loop.py: _start_shadow (snapshot messages[:-1], background thread),
+%    _warm (max_tokens=1, same system prompt and tool specs), join after tools -> stall_s,
+%    messages = compacted + [assistant turn, tool results], _ctx_tokens estimate.
+%  Thrashing: early Groq pilot, budget 3000, 19 hard-budget compactions in 35 steps
+%    (before min_growth and the note cap were added).
+\section{Design of \sys}
+\label{sec:design}
+
+\sys{} runs inside the agent harness, between the agent's loop and an unmodified serving engine. It makes three design choices. First, it compacts while a tool runs instead of before a model call, so that the agent never waits for the note. Second, it sends the compacted context to the server before the tool returns, so that the resume call finds it in the prefix cache. Third, it decides when to compact from two signals, the predicted length of the current tool call and the server's KV-cache usage, and falls back to blocking compaction when neither signal arrives in time. Fig.~\ref{fig:timeline} contrasts one agent step under blocking compaction and under \sys{}, and Algorithm~\ref{alg:step} gives the step in full.
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.92\columnwidth}{\centering\vspace{2em}\TODO{timeline figure: two rows. Blocking: model call, tool wait (GPU idle for this agent), compaction, cold prefill of the compacted context, decode. \sys: model call, tool wait overlapped with compaction and warm-up, warm resume (prefill of the tool result only), decode. Mark the stall that \sys{} removes.}\vspace{2em}}}
+\caption{One agent step that triggers a compaction. Blocking compaction adds the note and a cold prefill after the tool returns. \sys{} does both while the tool runs, and the resume call prefills only the new tokens.}
+\label{fig:timeline}
+\end{figure}
+
+\begin{algorithm}[t]
+\caption{One agent step under \sys}
+\label{alg:step}
+\begin{algorithmic}[1]
+\State $c \gets$ estimated tokens of the next prompt
+\If{$c > B$ \textbf{and} the context has grown since the last compaction}
+  \State compact now (blocking fallback) \Comment{hard budget}
+\EndIf
+\State $r \gets$ model call on the current context
+\If{$r$ requests tool calls}
+  \State $w \gets \max$ predicted duration of the requested tools
+  \If{$w \ge w_{\min}$ \textbf{and} ($c \ge \rho B$ \textbf{or} KV usage $\ge u$)}
+    \State start a background thread: compact the context before $r$, then warm it
+  \EndIf
+  \State run the tools; record each duration in the predictor
+  \State wait for the background thread; record the remaining wait as stall
+  \State append $r$ and the tool results to the compacted context, or to the original one if no compaction ran
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{When to compact}
+\label{sec:design-when}
+\sys{} has three triggers, checked at different points of a step. Two of them fire only during a tool call whose predicted duration $w$ is at least $w_{\min}$ (2\,s by default), because a shorter wait cannot hide a prefill of useful size (Observation~3).
+\begin{itemize}
+\item \emph{Soft budget.} The context has reached a fraction $\rho$ of the budget $B$ ($\rho = 0.6$). Compacting early, while a long wait is available, is cheaper than waiting until the budget forces a compaction at a moment with no wait to hide it.
+\item \emph{Memory pressure.} The server reports KV-cache usage of at least $u = 0.85$, and the context holds at least 4K tokens. Under pressure the engine is about to evict cached blocks; compacting shrinks this agent's share of the cache before that happens. The harness reads the usage from the engine's Prometheus endpoint (\texttt{vllm:kv\_cache\_usage\_perc}) in a polling thread.
+\item \emph{Hard budget.} The context has exceeded $B$ because no long enough tool call came in time. \sys{} then compacts before the next model call, exactly as blocking compaction does. This fallback bounds the context even for an agent that never runs a long tool.
+\end{itemize}
+The context size is estimated without a tokenizer: the prompt length that the server reported for the previous call, plus about one token per four characters for the messages appended since.
+
+\subsection{Predicting tool duration}
+\label{sec:design-predict}
+The decision needs only a rough answer to one question: will this tool call run longer than $w_{\min}$? \sys{} keeps an exponential moving average of the observed duration of each tool ($\alpha = 0.5$), starts from a prior of 5\,s for running the tests and 0.1\,s for any other tool, and updates the estimate after every call. When the model requests several tool calls in one step, the step's wait is the largest prediction among them. In our workloads the prediction is easy, because tool durations are bimodal: file operations return in milliseconds, and test runs take as long as the test suite. A wrong prediction costs little. If a compaction starts and the tool returns early, the agent waits for the rest of the compaction and warm-up, and that wait is recorded as stall time. The stall is at most the remaining compaction and warm-up work, which is about what a blocking compaction would have cost at that point.
+
+\subsection{Compacting in the background}
+\label{sec:design-compact}
+When a soft or pressure trigger fires, \sys{} takes a snapshot of the conversation up to, but not including, the model reply that requested the tools, and hands it to a background thread. The tools then run as usual. The snapshot excludes the pending reply and its tool results, so the compaction does not depend on anything the tools produce.
+
+The compacted history has the form $[\text{task}, \text{note}, \text{last } K \text{ turns}]$, with $K = 2$ by default. The cut always falls at the start of a model turn, so every kept tool result stays next to the call that produced it. The note is produced in one of two ways. The rule-based strategy needs no model call: it lists every earlier tool call as a signature (long arguments are replaced by their length), keeps the first 300 characters of every result, and carries over earlier notes. The model-based strategy asks the model for terse notes of under 250 words on the files read, the edits made and the test results; with \sys{} this summary call also runs in the background. Two guards keep compaction useful. A compaction is accepted only if it reduces the history to at most 80\% of its size, and the note keeps only its newest 3,000 characters, so notes from successive compactions cannot pile up.
+
+When the tools finish, the agent waits for the background thread if it is still running. The next context is the compacted history followed by the model reply and the tool results of the current step. If the thread found nothing old enough to fold, or failed, the agent continues with the original context and the hard-budget fallback still applies.
+
+\subsection{Pre-warming the cache}
+\label{sec:design-warm}
+After compacting, the background thread sends the compacted history to the server as an ordinary chat request with the same system prompt and the same tool definitions as the next step, and asks for at most one output token. The server prefills the request and keeps its KV blocks in the prefix cache. The next model call consists of the same compacted history followed by the current reply and tool results, so its prompt shares every token of the warm-up and the server prefills only the new suffix. The warm-up's single output token is discarded, and its prompt tokens are counted as overhead of \sys{} in all results.
+
+This works only if the chat template renders a conversation as a prefix of the same conversation with more messages appended. That holds for the template we use; in our pilot runs, 93--95\% of prompt tokens over whole sessions were served from the cache. A template that rewrites earlier turns (for example, by moving reasoning text) would break both ordinary prefix reuse and pre-warming, and the warm-up would then cost a prefill without saving one. The \emph{Cached} column of Table~\ref{tab:gate1} is the direct check: 99\% or more of each warmed context was reused.
+
+\subsection{Keeping the prefix cacheable}
+\label{sec:design-prefix}
+\sys{} never edits the system prompt, the tool definitions or the task message, and it places the note after the task. These three parts therefore stay cached across every compaction. Agents that start with the same system prompt, tools and task also share those KV blocks on the server; the concurrent jobs in our experiments do. The workers of a multi-agent job get different system prompts (each lists the worker's own files), so they share only the tokens before the first difference. Between compactions the history only grows at the end, as in CliffCompaction~\cite{nguyen2026cliffcompaction}, so the prompt of each step is a prefix of the next.
+
+\subsection{Avoiding repeated compactions}
+\label{sec:design-hysteresis}
+A context cannot shrink below a floor: the system prompt, the tools, the task, the note and the kept turns. If the budget is set close to that floor, a size-based trigger fires again right after every compaction. In an early pilot with a budget of 3,000 tokens, an agent compacted 19 times in 35 steps, each time folding away the turns it had just taken. \sys{} and our blocking baseline therefore compact again only after the context has grown to 1.25 times its size after the previous compaction. Together with the 80\% shrink requirement and the note cap, this bounds the number of compactions per session.

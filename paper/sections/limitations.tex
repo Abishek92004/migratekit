@@ -1,0 +1,10 @@
+\section{Limitations}
+\label{sec:limitations}
+
+\TODO{emulated test latency: our generated suites run in about 1.5\,s, so test runs are extended by a fixed delay; the wait sweep (\S\ref{sec:eval-wait}) shows the effect of that choice, including no delay}
+
+\TODO{hardware and models: one GPU type and 8B to 14B models; prefill is faster on larger GPUs, which shortens the waits needed to hide it (Observation 3)}
+
+\TODO{workload: generated Pydantic migration repositories rather than real projects; tests decide success, so the workload is objective but narrow}
+
+\TODO{rule-based notes by default; LLM-written notes add summarization time, which \sys{} also moves into tool waits (ablation)}

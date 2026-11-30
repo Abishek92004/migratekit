@@ -1,0 +1,64 @@
+%% ShadowCompact paper, target: Future Generation Computer Systems (Elsevier).
+%% Compile on Overleaf (elsarticle is built in) or with: latexmk -pdf main.tex
+%% FGCS rules: <= 18 pages double column incl. references; abstract <= 250 words;
+%% 6-10 keywords; highlights in a separate file (highlights.txt).
+%% Writing rules: .claude/skills/human-paperwriting/SKILL.md. Run its checker on every section.
+\documentclass[preprint,5p,times,twocolumn]{elsarticle}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+
+% Open items render in red so they cannot be missed; check_ai_patterns.py also flags them.
+\newcommand{\TODO}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\sys}{ShadowCompact}
+
+\journal{Future Generation Computer Systems}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{\sys: Hiding Context Compaction Behind Tool Waits in Large Language Model Agent Serving}
+
+\author[inst1]{\TODO{full name} Abishek\corref{cor1}}
+\ead{\TODO{institutional email}}
+\author[inst1]{\TODO{advisor name}}
+\cortext[cor1]{Corresponding author.}
+\affiliation[inst1]{organization={\TODO{department and institution}},
+            city={Chennai},
+            country={India}}
+
+\input{sections/abstract}
+
+\begin{keyword}
+Large language models \sep
+Agent serving \sep
+Context compaction \sep
+Prefix caching \sep
+KV cache \sep
+Latency hiding \sep
+vLLM
+\end{keyword}
+
+\end{frontmatter}
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/design}
+\input{sections/implementation}
+\input{sections/evaluation}
+\input{sections/related}
+\input{sections/limitations}
+\input{sections/conclusion}
+\input{sections/declarations}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{refs}
+
+\end{document}

@@ -1,0 +1,8 @@
+% Implementation: skeleton. Facts from the repository (count lines with: git ls-files migratekit | xargs wc -l).
+\section{Implementation}
+\label{sec:impl}
+
+\TODO{harness: Python agent loop with OpenAI-compatible client (streaming, TTFT measured at the first token of any kind), tool registry, JSONL tracing of every model call, tool call and compaction}
+\TODO{serving: vLLM with --enable-prefix-caching and --enable-prompt-tokens-details so responses report cached tokens; a poller reads vllm:kv\_cache\_usage\_perc and prefix-cache counters from /metrics}
+\TODO{testbed: MigrateKit, Pydantic v1 to v2 migration; generated repositories with 4 modules of 3 models per group (about 9.5K tokens of code per group); referee runs the tests and checks that test files were not modified; multi-agent mode with planner, parallel workers in git worktrees and an integrator}
+\TODO{lines of code per component; what needed no engine changes}

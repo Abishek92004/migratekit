@@ -1,0 +1,19 @@
+% Related work. Numbers come only from RELATED_WORK_AND_METRICS.md entries that are NOT marked with a dagger.
+% Before submission: check every number against the PDF, and fill the author lists in refs.bib.
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Context compaction and the KV cache.}
+Cim et al.~\cite{cim2026parallel} measure compaction at 51--62\% of end-to-end time for agents that compact at a 16K-token threshold, on an H100 with models from Llama-3.1-8B to gpt-oss-120B. Their system splits the history into blocks, summarizes the blocks in parallel on vLLM, and lays out the worker prompts so that they share a cached prefix. Compaction throughput rises by up to 3.48$\times$, yet the end-to-end change ranges from 0.78$\times$ to 1.44$\times$, and the agent still waits for every worker. They name tool waits as a natural point at which to compact and leave that design to future work. CliffCompaction~\cite{nguyen2026cliffcompaction} instead makes compaction rare and cheap to cache: the context grows append-only until it reaches a token budget, and a rule-based step then drops large tool outputs while keeping the system prompt, the first message and the last $K$ turns. With provider prompt caching it reduces cost by 50\% and stays within about two percentage points of full-context accuracy on SWE-bench Verified (71.87\% vs.\ 73.87\%). Each compaction still blocks the agent at a fixed budget, and the evaluation reports API cost rather than serving latency. Our blocking baseline follows the same rules. Leyline~\cite{leyline2026} avoids re-prefilling an edited context by splicing a changed span into the existing KV cache with a patch to SGLang, raising the replay hit rate from 49.6\% to 60.8\%; its rotation kernel is specific to MLA attention. \sys{} keeps compaction itself simple and changes when it runs and what happens to the cache before the next call.
+
+\paragraph{Agent-aware KV-cache management.}
+InferCept~\cite{abhyankar2024infercept} decides per paused request whether to discard, keep or swap its KV cache, whichever wastes the least memory. Continuum~\cite{continuum2026} keeps an agent's KV cache for a time-to-live derived from the predicted tool duration. KVTether~\cite{fu2026kvtether} lets the harness tell the KV engine which cache entries are dead or idle; reclaiming dead KV, which occupies up to 36.3\% of cache capacity in its traces, lowers latency by 26.3\% and task cost by 40.0\% relative to LMCache. CacheScout~\cite{cachescout2026} learns agent transitions to guide eviction and prefetching, raising the hit rate by 10--18 percentage points over vLLM. These systems manage the cache of a context that the agent has already decided on. \sys{} works on the agent side: it decides when the context changes and prepares the cache for the new one, and it could run on top of any of them.
+
+\paragraph{Overlapping tools with model work.}
+PASTE~\cite{paste2026} finds that tools account for 45--57\% of end-to-end latency and speculatively runs predicted tool calls alongside model inference, reducing task completion time by 43.5\%. \sys{} uses the same idle period for a different job: preparing the next prompt rather than the next tool result.
+
+\paragraph{Prefix reuse in serving engines.}
+vLLM~\cite{kwon2023vllm} and SGLang~\cite{zheng2024sglang} reuse KV blocks across requests that share a prefix. Prompt Cache~\cite{gim2024promptcache} reuses attention states for prompt modules that recur across requests. \TODO{one sentence on LMCache / Mooncake KV storage tiers if space allows} \sys{} relies on exact prefix reuse only, which is why it keeps the compacted prompt append-only.
+
+\paragraph{KV-cache compression.}
+\TODO{CommitKV and AgentKV compress or drop KV entries; lossy and orthogonal to \sys; one or two sentences}

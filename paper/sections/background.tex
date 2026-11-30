@@ -1,0 +1,48 @@
+% Sources:
+%  - harness behaviour: migratekit/harness/loop.py, compaction.py, repo_tools.py
+%  - Gate 1: results_kaggle/x/gate1.txt; setup in kaggle/migratekit_pilot.ipynb
+%    (--lengths 2000,4000,8000 --full-ratio 3 --repeats 3; suffix 400; wait 2 s) and
+%    results_kaggle/x/vllm.log (vLLM 0.34.0, compute capability 7.5 = T4).
+%  - compaction compute time 0.4--0.8 ms: compaction events (bg_s) in
+%    results_kaggle/x/pilot_kaggle/*/trace.jsonl.
+\section{Background and motivation}
+\label{sec:background}
+
+\subsection{The agent loop}
+An agent step consists of one model call and the tool calls it requests. The prompt of each call has four parts: a system prompt, the tool definitions, the task, and the history of earlier steps. Only the history changes between steps, and in a plain loop it changes only by growing at the end: the model's reply and the tool results are appended. Our agents use six tools: listing a directory, reading a file, searching, writing a file, replacing text in a file, and running the test suite. The first five return in milliseconds. Running the tests takes as long as the project's test suite.
+
+\subsection{Prefix caching}
+During prefill the model computes a key and a value vector for every prompt token in every layer, and decoding reads them back. vLLM stores these KV tensors in fixed-size blocks~\cite{kwon2023vllm}. With prefix caching enabled, a block is identified by its tokens and by everything before it, so a new request can reuse every block of the longest prefix it shares with earlier requests and prefill only the remainder. Cached blocks stay in GPU memory until the engine needs the space for other requests, at which point it evicts blocks that no running request uses. For an agent this means that the cost of a step depends on how much of its prompt is still cached, not on how long the prompt is.
+
+\subsection{Compaction}
+When the history exceeds a budget, the agent compacts it. Our harness keeps the task and the last $K$ turns and replaces everything between them with a note. The note is produced either by rules (the files read and edited, the last test result, earlier notes, capped at 3,000 characters) or by asking the model for a summary. After a compaction the prompt is the system prompt, the tool definitions, the task, the note and the recent turns. The first three parts are unchanged, so the server can still reuse their KV blocks. Everything from the note onward is new to the server and must be prefilled. In the usual design, which we call \emph{blocking compaction}, the agent compacts right before a model call once the budget is exceeded, so the note and the following prefill both delay that call.
+
+\subsection{Motivating measurements}
+\label{sec:motivation}
+We measured the cost of resuming after a compaction on one NVIDIA T4 GPU (compute capability 7.5, 15\,GB) running vLLM~0.34.0 with prefix caching enabled and serving Qwen3-8B quantized to 4 bits with AWQ. The microbenchmark builds a compacted context of $L$ tokens from random token IDs, appends a 400-token tool result, and measures the TTFT of that request in three settings. \emph{Cold} sends the request with nothing cached, as after a blocking compaction. \emph{Warm} first sends the context alone as a request that generates one token, waits 2\,s to stand in for a tool call, and then sends the full request. \emph{Full} skips compaction: an uncompacted context three times longer than $L$ is cached, and the request appends the tool result to it. Table~\ref{tab:gate1} reports the median of three runs.
+
+\begin{table}[t]
+\centering
+\caption{TTFT of the call that resumes an agent after a tool returns, for a compacted context of $L$ tokens (T4, vLLM 0.34.0, Qwen3-8B-AWQ, median of 3 runs). Cold: no pre-warming. Warm: the context was pre-filled during the tool wait. Full: no compaction, with a cached context of $3L$ tokens. Pre-warming removes most of the resume cost, and the saving grows with $L$.}
+\label{tab:gate1}
+\begin{tabular}{rrrrrr}
+\toprule
+$L$ & Cold (s) & Warm (s) & Full (s) & Cold/Warm & Cached \\
+\midrule
+2,000 & 4.20 & 1.08 & 2.86 & 3.9$\times$ & 1,984 \\
+4,000 & 11.36 & 1.88 & 4.94 & 6.0$\times$ & 3,968 \\
+8,000 & 35.47 & 3.03 & 8.53 & 11.7$\times$ & 8,000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Observation 1: compaction is cheap to compute and expensive to resume from.}
+Rule-based compaction took 0.4 to 0.8\,ms in our pilot runs. The prefill it caused took thousands of times longer: 4.2\,s of TTFT for a 2K-token compacted context and 35.5\,s for an 8K-token one. With LLM-written notes the first cost grows as well~\cite{cim2026parallel}, but the second remains. Hiding only the summarization step therefore leaves most of the delay in place.
+
+\paragraph{Observation 2: a warm compacted context is faster than no compaction.}
+With pre-warming, the resume call found 99\% or more of the compacted context in the cache (the Cached column) and its TTFT fell by 3.9$\times$ at 2K tokens and 11.7$\times$ at 8K. It was also 2.6 to 2.8$\times$ faster than resuming from the cached uncompacted context, most likely because the tool result attends over a context one third as long. Compaction, done ahead of time, can make the next step faster than not compacting at all.
+
+\paragraph{Observation 3: the warm-up has to fit inside the wait.}
+A warm-up request costs the same prefill as a cold resume; it only moves that cost to a time when the agent is idle. It hides the cost completely only if the tool runs at least as long as the prefill, which on the T4 means 4 to 35\,s for 2K to 8K tokens. \TODO{same measurement on the A10G used for the main experiments} A policy that pre-warms must therefore predict how long the current tool call will take, and must not let a warm-up that is still running delay the agent's next step for longer than a blocking compaction would.
+
+Together these observations set the goal for \sys: compact during tool calls that are long enough to hide the prefill, warm the compacted context before the tool returns, and fall back to blocking compaction otherwise.

@@ -1,0 +1,35 @@
+% Evaluation: skeleton until E2, E3, the wait sweep and E5 have run.
+% Results folders: results_kaggle/, results_modal/. Use scripts/summarize_results.py output.
+\section{Evaluation}
+\label{sec:eval}
+
+We answer four questions. \TODO{finalise wording once results exist}
+\begin{enumerate}
+\item How much of the compaction stall does \sys{} hide, and how does that change job completion time for a single agent? (\S\ref{sec:eval-single})
+\item How does the benefit depend on the length of tool waits? (\S\ref{sec:eval-wait})
+\item What happens with several agents on one server under KV-cache pressure? (\S\ref{sec:eval-multi})
+\item Which parts of the design matter? (\S\ref{sec:eval-ablation})
+\end{enumerate}
+
+\subsection{Setup}
+\label{sec:eval-setup}
+\TODO{GPU (model, memory), vLLM version and flags, model and quantization, maximum context length, gpu-memory-utilization per experiment}
+\TODO{workloads: generated repositories (groups, modules, models per module, size in tokens), task prompt, step limit, emulated test latency of 10\,s and why (our suites run in about 1.5\,s; real suites take longer)}
+\TODO{baselines: no compaction; blocking compaction (CliffCompaction-style rules, same budget and kept turns); \sys{} without warm-up}
+\TODO{metrics with reasons: JCT, resume TTFT p50/p99, stall hidden (share of compaction time overlapped with tool waits), prefix-cache hit rate, task success (tests pass, test files untouched); N runs and 95\% confidence intervals}
+
+\subsection{Single agent}
+\label{sec:eval-single}
+\TODO{E2 results}
+
+\subsection{Tool-wait length}
+\label{sec:eval-wait}
+\TODO{wait sweep: 0, 5, 15, 30 s}
+
+\subsection{Concurrent agents under memory pressure}
+\label{sec:eval-multi}
+\TODO{E3: concurrency 2, 4, 8 with gpu-memory-utilization 0.6}
+
+\subsection{Ablation and overhead}
+\label{sec:eval-ablation}
+\TODO{E5: budget, LLM summaries, kept turns; warm-up tokens and GPU time spent on warm-ups}

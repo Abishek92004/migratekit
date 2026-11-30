@@ -1,0 +1,5 @@
+Compaction is cheap to compute but forces a costly prefill of the next prompt
+ShadowCompact compacts agent context during tool calls such as test runs
+A one-token warm-up request fills the KV cache before the tool returns
+Pre-warming cuts resume time to first token 11.7x at 8K tokens on a T4 GPU
+TODO: one end-to-end result (JCT or stall hidden) once E2/E3 have run
