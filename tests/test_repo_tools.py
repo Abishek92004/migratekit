@@ -79,6 +79,18 @@ def test_replace_requires_unique_match(repo):
     assert "x = 10" in rt.read_file("app/main.py")
 
 
+def test_replace_all_changes_every_match(repo):
+    rt = make(repo)
+    (repo / "app" / "dup.py").write_text("a = 1\na = 1\n")
+    with pytest.raises(ValueError, match="replace_all"):
+        rt.replace_in_file("app/dup.py", "a = 1", "a = 2")
+    assert rt.replace_in_file("app/dup.py", "a = 1", "a = 2", replace_all=True) \
+        == "Edited app/dup.py (2 replacements)."
+    assert rt.read_file("app/dup.py") == "a = 2\na = 2\n"
+    with pytest.raises(GuardrailError):   # still no editing tests
+        rt.replace_in_file("tests/test_main.py", "pass", "assert True", replace_all=True)
+
+
 def test_search(repo):
     rt = make(repo)
     assert "app/main.py:2: y = 2" in rt.search(r"y = \d")

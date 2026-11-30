@@ -41,7 +41,7 @@ APPROX_RATE = {"T4": 0.59, "L4": 0.80, "A10G": 1.10, "L40S": 1.95,
 
 # Never upload secrets, local results, traces or the virtualenv.
 SKIP_PARTS = {".venv", ".git", "traces", "results", "results_modal", "results_kaggle", "kaggle", "__pycache__",
-              ".pytest_cache", ".obsidian"}
+              ".pytest_cache", ".obsidian", "paper", ".claude"}
 SKIP_NAMES = {".env", "CLAUDE_CODE_CONTEXT.txt"}
 
 
@@ -84,7 +84,7 @@ PRESETS: dict[str, dict] = {
     # candidate model (--model) and keep the one whose success rate is usable.
     "pilot": {"max_len": 32768, "gpu_mem": 0.90, "cmds":
               _load("pilot_{tag}", f"--groups 1 --jobs 2 --concurrency 2 {POLICIES} "
-                                   f"--budget 8000 --max-steps 60 {WAIT}")},
+                                   f"--budget 16000 --max-steps 60 {WAIT}")},
     # E2: one agent at a time on the long repo (contexts up to ~60K). About 4-5 hours.
     "e2": {"max_len": 65536, "gpu_mem": 0.90, "hf_overrides": YARN_64K, "cmds":
            _load("e2_{tag}", f"--groups 3 --jobs 3 --concurrency 1 --repeats 3 {POLICIES} "
@@ -93,19 +93,19 @@ PRESETS: dict[str, dict] = {
     "e3": {"max_len": 32768, "gpu_mem": 0.60, "cmds": [
         c for n in (2, 4, 8) for c in _load(
             f"e3_c{n}_{{tag}}", f"--groups 1 --jobs 8 --concurrency {n} {POLICIES} "
-                                f"--budget 8000 --max-steps 60 {WAIT}")]},
+                                f"--budget 16000 --max-steps 60 {WAIT}")]},
     # Tool-wait sweep: how the benefit depends on test-suite time. About 2-3 hours.
     "wait": {"max_len": 32768, "gpu_mem": 0.90, "cmds": [
         c for s in (0, 5, 15, 30) for c in _load(
             f"wait_{s}s_{{tag}}", "--groups 1 --jobs 3 --concurrency 3 "
-                                  "--policies blocking,shadow --budget 8000 --max-steps 60 "
+                                  "--policies blocking,shadow --budget 16000 --max-steps 60 "
                                   f"--test-latency {s}")]},
     # E5: ablations of ShadowCompact's knobs against blocking. About 3-4 hours.
     "e5": {"max_len": 32768, "gpu_mem": 0.90, "cmds": [
-        c for name, extra in (("b6k", "--budget 6000"), ("b12k", "--budget 12000"),
-                              ("llm", "--budget 8000 --strategy llm"),
-                              ("keep1", "--budget 8000 --keep-turns 1"),
-                              ("keep4", "--budget 8000 --keep-turns 4"))
+        c for name, extra in (("b8k", "--budget 8000"), ("b24k", "--budget 24000"),
+                              ("llm", "--budget 16000 --strategy llm"),
+                              ("keep1", "--budget 16000 --keep-turns 1"),
+                              ("keep4", "--budget 16000 --keep-turns 4"))
         for c in _load(f"e5_{name}_{{tag}}", "--groups 2 --jobs 3 --concurrency 1 "
                                              f"--policies blocking,shadow --max-steps 80 "
                                              f"{WAIT} {extra}")]},

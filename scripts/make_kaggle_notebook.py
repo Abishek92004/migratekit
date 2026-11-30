@@ -89,7 +89,7 @@ os.environ.update(
     MIGRATEKIT_VLLM_URL='http://localhost:8000/v1', MIGRATEKIT_RUNNER='local',
 )   # sampling and thinking-off come from DEFAULT_VLLM_BODY in openai_compat.py
 !python -u -m scripts.run_load --groups 1 --jobs 2 --concurrency 2 --runner local --metrics \\
-    --policies none,blocking,shadow,shadow_nowarm --budget 8000 --max-steps 60 --test-latency 10 \\
+    --policies none,blocking,shadow,shadow_nowarm --budget 16000 --max-steps 60 --test-latency 10 \\
     --retries 3 --retry-delay 2 --name pilot_kaggle 2>&1 | tee /kaggle/working/pilot.log"""),
 
     ("code", """!python -m scripts.summarize_results results/pilot_kaggle

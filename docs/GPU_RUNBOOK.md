@@ -26,6 +26,12 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
   - Gate 1 passed: cold/warm was 3.9× / 6.0× / 11.7× at 2K / 4K / 8K tokens.
   - The 8B agent looped on one failing edit and went 0/8.
   - Fixes since then: a stuck-loop guard (a note after 2 identical calls, stop at 6), an edit error that shows the closest matching lines, Qwen's recommended sampling, and the test-wait emulation.
+- **What the second Kaggle T4 pilot (30 Nov, budget 8000) found:**
+  - Gate 1 repeated within 5%: 11.6× at 8K tokens.
+  - No job got stuck, but all 8 failed the same way under every policy: module 1 migrated, modules 2–4 untouched. Most failed edits were "'old' matched N times", because each module repeats the same lines once per model. Fix: `replace_in_file` now takes `replace_all`.
+  - Only 1 of 8 ShadowCompact compactions overlapped a test run; the other 7 fell back to blocking. With budget 8000 the context sits at about 4,000 tokens after a compaction, so early compaction is only possible between about 5,000 and 8,000 tokens, a range the agent crosses in a few instant tool calls. Fix: every preset now uses budget 16000 (E5 sweeps 8000/16000/24000).
+  - Blocking compaction raised the resume TTFT from about 2 s to 6.7–12.4 s. The one warmed compaction resumed in 4.5 s with 3,712 of 4,748 tokens cached.
+  - No compaction: contexts reached 32K, KV usage 100%, TTFT up to 596 s, jobs 71–86 min (vs 9–16 min with compaction).
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.
@@ -70,7 +76,7 @@ python -m scripts.bench_warmup --model openai/gpt-oss-20b --lengths 4000,16000,3
 ```bash
 export MIGRATEKIT_BACKEND=vllm MIGRATEKIT_VLLM_MODEL=openai/gpt-oss-20b
 python -m scripts.run_load --groups 1 --jobs 4 --concurrency 4 --runner local \
-  --policies none,blocking,shadow,shadow_nowarm --budget 8000 --max-steps 60 --metrics --name pilot_gpu
+  --policies none,blocking,shadow,shadow_nowarm --budget 16000 --max-steps 60 --metrics --name pilot_gpu
 python -m scripts.summarize_results results/pilot_gpu
 ```
 
@@ -97,7 +103,7 @@ Repo sizes from `scripts/run_load --groups G` (4 modules × 3 models per group, 
 | E3 concurrency | the same with `--jobs 32 --concurrency {4,8,16,32}`, and once more with low `--gpu-memory-utilization` |
 | E3b scale via replay | `replay_traces run results/traj.jsonl --concurrency {16,32,64} --copies 4` |
 | E4 success | jobs.csv success column from E2/E3 |
-| E5 ablations | `shadow_nowarm`, `--strategy llm`, `--budget {8000,16000,32000}`, `--keep-turns {1,2,4}` |
+| E5 ablations | `shadow_nowarm`, `--strategy llm`, `--budget {8000,16000,24000}`, `--keep-turns {1,2,4}` |
 
 - Use `--repeats 3` (5 if time allows) for every row.
 - Copy `results/` off the pod before stopping it.

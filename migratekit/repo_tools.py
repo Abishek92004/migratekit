@@ -268,7 +268,7 @@ class RepoTools:
         p.write_bytes(content.encode("utf-8"))
         return f"Wrote {path} ({len(content)} characters)."
 
-    def replace_in_file(self, path: str, old: str, new: str) -> str:
+    def replace_in_file(self, path: str, old: str, new: str, replace_all: bool = False) -> str:
         p = self._resolve(path)
         self._check_writable(p)
         if not p.is_file():
@@ -280,15 +280,18 @@ class RepoTools:
                 "'old' was not found in the file; it may have changed since you read it. "
                 + _closest_lines(text, old)
             )
-        if count > 1:
+        # The generated modules repeat the same lines once per model, and in the Kaggle
+        # pilot most failed edits were this error, so it names every way out.
+        if count > 1 and not replace_all:
             raise ValueError(
-                f"'old' must match exactly once, but it matched {count} times. "
-                "Include more surrounding text to make it unique."
+                f"'old' matched {count} times. Set replace_all to true to change every "
+                "occurrence, include more surrounding text to change just one, or "
+                "rewrite the whole file with write_file."
             )
         updated = text.replace(old, new)
         self._check_content(p, updated)
         p.write_bytes(updated.encode("utf-8"))
-        return f"Edited {path}."
+        return f"Edited {path}." if count == 1 else f"Edited {path} ({count} replacements)."
 
     def search(self, pattern: str, path: str = ".") -> str:
         base = self._resolve(path)
@@ -343,9 +346,11 @@ def build_tools(rt: RepoTools) -> list[Tool]:
         Tool("write_file", "Create or overwrite a source file with the full new content. "
              "Test files cannot be changed.",
              obj({"path": s, "content": s}, ["path", "content"]), rt.write_file),
-        Tool("replace_in_file", "Replace one exact piece of text in a file. 'old' must "
-             "appear exactly once. Test files cannot be changed.",
-             obj({"path": s, "old": s, "new": s}, ["path", "old", "new"]), rt.replace_in_file),
+        Tool("replace_in_file", "Replace an exact piece of text in a file. 'old' must "
+             "appear exactly once, unless replace_all is true, which changes every "
+             "occurrence. Test files cannot be changed.",
+             obj({"path": s, "old": s, "new": s, "replace_all": {"type": "boolean"}},
+                 ["path", "old", "new"]), rt.replace_in_file),
         Tool("run_tests", "Run the repository's tests in a sandbox. Optionally pass a test "
              "file or folder as 'target'. Returns PASSED or FAILED plus the output.",
              obj({"target": s}), rt.run_tests),

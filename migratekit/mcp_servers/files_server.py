@@ -36,9 +36,9 @@ def build_server(repo_root: str, writable: list[str] | None = None) -> FastMCP:
         return rt.write_file(path, content)
 
     @mcp.tool()
-    def replace_in_file(path: str, old: str, new: str) -> str:
-        """Replace one exact piece of text in a file. 'old' must appear exactly once. Test files cannot be changed."""
-        return rt.replace_in_file(path, old, new)
+    def replace_in_file(path: str, old: str, new: str, replace_all: bool = False) -> str:
+        """Replace an exact piece of text in a file. 'old' must appear exactly once, unless replace_all is true, which changes every occurrence. Test files cannot be changed."""
+        return rt.replace_in_file(path, old, new, replace_all)
 
     return mcp
 

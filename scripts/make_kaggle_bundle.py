@@ -11,7 +11,7 @@ from pathlib import Path
 from scripts.make_kaggle_notebook import main as write_notebook
 
 EXCLUDE = {"CLAUDE_CODE_CONTEXT.txt"}          # personal working notes
-EXCLUDE_PREFIXES = ("kaggle/", "notes/.obsidian/")
+EXCLUDE_PREFIXES = ("kaggle/", "notes/.obsidian/", "paper/", ".claude/")   # the GPU needs no paper
 OUT = Path("kaggle/migratekit_src.zip")
 
 
