@@ -8,7 +8,7 @@ from migratekit.harness.openai_compat import collect_stream
 from migratekit.repo_map import analyze_repo
 from migratekit.repo_tools import LocalRunner, RepoTools
 from migratekit.serving.vllm_metrics import metrics_url, parse_prometheus, sample_from_metrics
-from migratekit.workloads.load import JobSpec, LoadConfig, run_load
+from migratekit.workloads.load import JobSpec, LoadConfig, finish_note, run_load
 from migratekit.workloads.longrepo import generate, reference
 from migratekit.workloads.replay import ReplayCall, Trajectory, next_prompt, replay
 from migratekit.workloads.shop_reference import REFERENCE_V2
@@ -110,3 +110,37 @@ def test_vllm_client_default_body_and_override(monkeypatch):
     assert VLLMClient("m").extra_body == DEFAULT_VLLM_BODY
     monkeypatch.setenv("MIGRATEKIT_VLLM_EXTRA_BODY", "{}")
     assert VLLMClient("m").extra_body is None or VLLMClient("m").extra_body == {}
+
+
+def test_finish_note_lists_failing_test_files():
+    out = ("FAILED (exit code 1)\n...\n=== short test summary info ===\n"
+           "ERROR tests/g1/test_m2_warehouses.py - pydantic.warnings.Pyd...\n"
+           "FAILED tests/g1/test_m3_coupons.py::test_x - AssertionError\n"
+           "FAILED tests/g1/test_m3_coupons.py::test_y - AssertionError\n"
+           "!!!!! stopping after 5 failures !!!!!\n")
+    note = finish_note(out)
+    assert "- tests/g1/test_m2_warehouses.py\n- tests/g1/test_m3_coupons.py\n" in note
+    assert "more may fail" in note
+
+
+def test_load_generator_sends_an_early_stop_back(tmp_path):
+    """The scripted model stops before doing anything; the finish check sends it back."""
+    repo = Path("samples/pydantic_v1_shop")
+    writes = [ToolCall(f"w{i}", "write_file", {"path": p, "content": c})
+              for i, (p, c) in enumerate(REFERENCE_V2.items())]
+    done = LLMResponse("Done.", [], [{"type": "text", "text": "Done."}], 900, 10)
+
+    def client():
+        return FakeClient([
+            done,
+            LLMResponse("", writes, [{"type": "tool_use", "id": w.id, "name": w.name,
+                                      "input": w.input} for w in writes], 500, 400),
+            done,
+        ])
+
+    cfg = LoadConfig(repo=repo, out_dir=tmp_path / "exp" / "none_r1", task="migrate",
+                     client_factory=client, runner_factory=LocalRunner, max_steps=6,
+                     retry_delay_s=0)
+    [r] = run_load([JobSpec("j1", "none", 1)], cfg, concurrency=1, run_id="r",
+                   log=lambda m: None)
+    assert r.success and r.steps == 3, r.error

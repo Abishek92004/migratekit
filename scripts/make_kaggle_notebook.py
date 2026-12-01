@@ -22,7 +22,7 @@ CELLS = [
 It takes about 1–2 hours: install (~10 min), model download (~5 min), Gate 1 (~10 min),
 pilot (~1 h). Download `results.zip` from the Output panel at the end."""),
 
-    ("code", """import glob, os, shutil, subprocess, sys, time
+    ("code", """import glob, os, shutil, signal, subprocess, sys, time
 # Find the uploaded code (Kaggle unpacks zips; a zip that stayed packed also works).
 src = next((os.path.dirname(os.path.dirname(p)) for p in
             glob.glob('/kaggle/input/**/migratekit/__init__.py', recursive=True)), None)
@@ -54,7 +54,10 @@ os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 cmd = ('vllm serve ' + MODEL + ' --port 8000 --dtype half --max-model-len 32768 '
        '--gpu-memory-utilization 0.90 --enable-prefix-caching --enable-prompt-tokens-details '
        '--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3')
-server = subprocess.Popen(cmd + ' > /kaggle/working/vllm.log 2>&1', shell=True)
+# Own process group, so the end of the notebook can stop vLLM and its engine processes;
+# stopping only the shell left vLLM running and the Kaggle version ran on to its 12 h limit.
+server = subprocess.Popen(cmd + ' > /kaggle/working/vllm.log 2>&1', shell=True,
+                          start_new_session=True)
 import urllib.request
 for i in range(180):                      # up to 15 minutes (first run downloads the model)
     try:
@@ -100,7 +103,12 @@ for f in ['vllm.log', 'gate1.txt', 'pilot.log']:
     if os.path.exists('/kaggle/working/' + f):
         shutil.copy('/kaggle/working/' + f, 'results/')
 shutil.make_archive('/kaggle/working/results', 'zip', 'results')
-server.terminate()
+os.killpg(server.pid, signal.SIGTERM)     # the shell, vLLM and its engine processes
+time.sleep(20)
+try:
+    os.killpg(server.pid, signal.SIGKILL)  # anything still running
+except ProcessLookupError:
+    pass
 print('done: /kaggle/working/results.zip')"""),
 ]
 

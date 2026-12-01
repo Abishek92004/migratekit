@@ -32,6 +32,12 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
   - Only 1 of 8 ShadowCompact compactions overlapped a test run; the other 7 fell back to blocking. With budget 8000 the context sits at about 4,000 tokens after a compaction, so early compaction is only possible between about 5,000 and 8,000 tokens, a range the agent crosses in a few instant tool calls. Fix: every preset now uses budget 16000 (E5 sweeps 8000/16000/24000).
   - Blocking compaction raised the resume TTFT from about 2 s to 6.7–12.4 s. The one warmed compaction resumed in 4.5 s with 3,712 of 4,748 tokens cached.
   - No compaction: contexts reached 32K, KV usage 100%, TTFT up to 596 s, jobs 71–86 min (vs 9–16 min with compaction).
+- **What the third Kaggle T4 pilot (1 Dec, budget 16000) found:**
+  - Gate 1 repeated again: 11.5× at 8K tokens.
+  - The budget fix worked: all 6 ShadowCompact compactions (3 warm, 3 without warm-up) overlapped a test run, with no fallback and no stall. Warm-ups took 6.6–7.3 s inside an 11.4 s test run.
+  - Resume TTFT after a compaction: blocking 5.6–11.8 s (~1,150 cached), shadow 5.2–5.4 s (~3,700 cached, ~1,100 uncached, mostly the new test output).
+  - Still 0/8: every agent read only module 1, ran only its test file, and stopped when it passed. Fix: a finish check (`--finish-checks 3`): when the agent stops, the harness runs the full suite and, if it fails, sends back the failing test files.
+  - The work ended after about 2 h, but the version ran to Kaggle's 12 h limit because `server.terminate()` stopped only the shell, not vLLM. The output was still saved. Fix: vLLM now runs in its own process group, and the last cell kills the whole group.
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.

@@ -56,6 +56,9 @@ def main() -> None:
                     help="extra seconds added to every run_tests call (emulates slower suites)")
     ap.add_argument("--metrics", action="store_true", help="poll vLLM /metrics (KV pressure)")
     ap.add_argument("--no-hints", action="store_true")
+    ap.add_argument("--finish-checks", type=int, default=3,
+                    help="when an agent stops, run the full suite and send it back if it "
+                         "fails, at most this many times (0 = off)")
     ap.add_argument("--retries", type=int, default=6, help="LLM call attempts")
     ap.add_argument("--retry-delay", type=float, default=10.0,
                     help="first retry wait in seconds (doubles each time); 10 suits Groq")
@@ -101,6 +104,7 @@ def main() -> None:
                 use_hints=not args.no_hints, policy_kw=policy_kw,
                 pressure_fn=poller.kv_pressure if poller else None,
                 retries=args.retries, retry_delay_s=args.retry_delay,
+                finish_checks=args.finish_checks,
             )
             print(f"\n== {policy} repeat {rep}: {args.jobs} jobs, concurrency {args.concurrency} ==")
             if poller:

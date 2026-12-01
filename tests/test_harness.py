@@ -109,3 +109,22 @@ def test_different_calls_reset_the_repeat_count(tmp_path):
 def test_forced_final_step_reports_max_steps(tmp_path):
     result = make_loop(tmp_path, [resp(text="best effort")], [], max_steps=1).run("x")
     assert result.stop_reason == "max_steps"
+
+
+def test_finish_check_sends_agent_back_until_it_passes(tmp_path):
+    answers = iter(["Tests still fail: tests/test_b.py", None])
+    loop = make_loop(tmp_path, [resp(text="done early"), resp(text="done now")], [],
+                     finish_check=lambda: next(answers))
+    result = loop.run("x")
+    assert result.stop_reason == "done" and result.steps == 2
+    assert {"role": "user", "content": "Tests still fail: tests/test_b.py"} in result.messages
+    checks = [e for e in read_events(tmp_path / "trace.jsonl")
+              if e.type == "tool_call" and e.tool == "finish_check"]
+    assert [c.success for c in checks] == [False, True]
+
+
+def test_finish_check_gives_up_after_its_limit(tmp_path):
+    loop = make_loop(tmp_path, [resp(text="a"), resp(text="b"), resp(text="c")], [],
+                     finish_check=lambda: "still failing", max_finish_checks=2)
+    result = loop.run("x")
+    assert result.stop_reason == "done" and result.steps == 3

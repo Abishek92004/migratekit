@@ -7,6 +7,7 @@ measured next to the serving metrics.
 from __future__ import annotations
 
 import csv
+import re
 import shutil
 import threading
 import time
@@ -21,6 +22,24 @@ from migratekit.harness.compaction import make_policy
 from migratekit.repo_map import protected_snapshot
 from migratekit.repo_tools import RepoTools, SandboxRunner, build_tools
 from migratekit.tracing import Tracer
+
+# Sent when an agent stops while the full suite still fails. In the Kaggle pilots the
+# 8B agent ran only the first module's tests and stopped once they passed.
+FINISH_NOTE = (
+    "[harness] You stopped, but the full test suite does not pass yet, so the task is "
+    "not done.\nFailing test files{more}:\n{files}\n"
+    "Read the application files these tests import, migrate them, and run the tests "
+    "again. Stop only when run_tests with no target returns PASSED."
+)
+_FAILING = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)", re.M)
+
+
+def finish_note(test_output: str) -> str:
+    files = list(dict.fromkeys(_FAILING.findall(test_output)))
+    more = (" (pytest stops after 5 failures, so more may fail)"
+            if "stopping after" in test_output else "")
+    listing = "\n".join(f"- {f}" for f in files) or test_output[-800:]
+    return FINISH_NOTE.format(more=more, files=listing)
 
 
 @dataclass
@@ -66,6 +85,7 @@ class LoadConfig:
     pressure_fn: Callable[[], float | None] | None = None
     retries: int = 6
     retry_delay_s: float = 10.0
+    finish_checks: int = 3               # full-suite checks when the agent stops; 0 = off
 
 
 def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobResult:
@@ -78,6 +98,14 @@ def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobR
         before = protected_snapshot(work)
         runner = cfg.runner_factory()
         rt = RepoTools(work, runner=runner)
+        # The finish check and the referee skip any emulated test wait (DelayedRunner):
+        # it is harness time, not a tool call the agent waits on.
+        referee = RepoTools(work, runner=getattr(runner, "inner", runner))
+
+        def finish_check() -> str | None:
+            out = referee.run_tests("")
+            return None if out.startswith("PASSED") else finish_note(out)
+
         loop = AgentLoop(
             client=cfg.client_factory(), tools=ToolRegistry(build_tools(rt)), tracer=tracer,
             run_id=run_id, agent_id=spec.job_id, system=worker_system(cfg.use_hints),
@@ -85,13 +113,13 @@ def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobR
             max_llm_retries=cfg.retries, retry_base_delay_s=cfg.retry_delay_s,
             compaction=make_policy(spec.policy, **(cfg.policy_kw or {})),
             pressure_fn=cfg.pressure_fn,
+            finish_check=finish_check if cfg.finish_checks > 0 else None,
+            max_finish_checks=cfg.finish_checks,
         )
         out = loop.run(cfg.task)
         res.stop_reason, res.steps, res.compactions = out.stop_reason, out.steps, out.compactions
         res.tokens_in, res.tokens_out = out.total_input_tokens, out.total_output_tokens
         res.end_ts = time.time()  # job time ends with the agent; refereeing is not counted
-        # The referee skips any emulated test wait (DelayedRunner): it is not agent time.
-        referee = RepoTools(work, runner=getattr(runner, "inner", runner))
         res.tests_passed = referee.run_tests("").startswith("PASSED")
         res.tampered = protected_snapshot(work) != before
         res.success = res.tests_passed and not res.tampered

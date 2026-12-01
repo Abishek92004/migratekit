@@ -124,6 +124,8 @@ class AgentLoop:
         pressure_fn: Callable[[], float | None] | None = None,
         repeat_warn: int = 2,
         stuck_limit: int = 6,
+        finish_check: Callable[[], str | None] | None = None,
+        max_finish_checks: int = 3,
     ):
         self.client = client
         self.tools = tools
@@ -147,6 +149,12 @@ class AgentLoop:
         self.stuck_limit = stuck_limit
         self._last_call: tuple[str, str] | None = None
         self._repeats = 0                            # identical tool calls in a row
+        # Called when the agent stops on its own: None accepts the stop, a string is
+        # sent back as a user message and the agent continues (at most
+        # max_finish_checks times). The 8B pilot agents stopped after one module.
+        self.finish_check = finish_check
+        self.max_finish_checks = max_finish_checks
+        self._finish_checks = 0
 
     # ---- checkpoints -------------------------------------------------
     def _save(self, messages: list[dict[str, Any]]) -> None:
@@ -305,6 +313,24 @@ class AgentLoop:
         bg.start()
         return bg, before, trigger
 
+    def _check_finish(self, step: int) -> dict[str, Any] | None:
+        """The user message that sends the agent back to work, or None to let it stop.
+        Traced like a tool call, since it takes time the job is charged for."""
+        if self.finish_check is None or self._finish_checks >= self.max_finish_checks:
+            return None
+        t0 = time.time()
+        text = self.finish_check()
+        self.tracer.emit(ToolCallEvent(
+            run_id=self.run_id, agent_id=self.agent_id,
+            parent_agent_id=self.parent_agent_id, step=step,
+            start_ts=t0, end_ts=time.time(), success=text is None,
+            tool="finish_check", result_bytes=len((text or "").encode()),
+        ))
+        if text is None:
+            return None
+        self._finish_checks += 1
+        return {"role": "user", "content": text}
+
     # ---- the loop ----------------------------------------------------
     def run(self, task: str) -> RunResult:
         messages = self._load() or [{"role": "user", "content": task}]
@@ -350,8 +376,12 @@ class AgentLoop:
             messages.append({"role": "assistant", "content": resp.content})
 
             if not resp.tool_calls:
-                self._save(messages)
-                return result("max_steps" if final else "done")
+                note = None if final else self._check_finish(step)
+                self._save(messages if note is None else messages + [note])
+                if note is None:
+                    return result("max_steps" if final else "done")
+                messages.append(note)
+                continue
 
             shadow = None
             if self.compaction and step < self.max_steps - 1:
