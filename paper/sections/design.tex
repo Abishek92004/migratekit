@@ -16,8 +16,10 @@
 
 \begin{figure}[t]
 \centering
-\fbox{\parbox{0.92\columnwidth}{\centering\vspace{2em}\TODO{timeline figure: two rows. Blocking: model call, tool wait (GPU idle for this agent), compaction, cold prefill of the compacted context, decode. \sys: model call, tool wait overlapped with compaction and warm-up, warm resume (prefill of the tool result only), decode. Mark the stall that \sys{} removes.}\vspace{2em}}}
-\caption{One agent step that triggers a compaction. Blocking compaction adds the note and a cold prefill after the tool returns. \sys{} does both while the tool runs, and the resume call prefills only the new tokens.}
+% Drawn by scripts/make_fig_timeline.py from the run3 pilot means; redraw with the E2 means
+% once they exist and update the numbers in the caption to match.
+\includegraphics[width=\columnwidth]{figures/timeline.pdf}
+\caption{One agent step that triggers a compaction, drawn to scale with mean durations from our pilot runs on a T4 (three or four compactions per policy). Under blocking compaction the agent compacts after the test run returns (black bar), and the resume call prefills the whole compacted context; its first token arrives 8.9\,s after the tool returns. \sys{} compacts and sends the warm-up request in a background thread while the tests run. Its resume call prefills only the new tokens, mostly the test output, and its first token arrives after 5.3\,s.}
 \label{fig:timeline}
 \end{figure}
 

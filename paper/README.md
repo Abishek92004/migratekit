@@ -14,7 +14,7 @@ No LaTeX is installed on the laptop, so use **Overleaf** (free).
 | Abstract | sections/abstract.tex | Draft. Gate 1 numbers are in; the E2/E3 results are TODO |
 | 1 Introduction | sections/introduction.tex | Draft |
 | 2 Background and motivation | sections/background.tex | Draft, with Table 1 (Gate 1) |
-| 3 Design | sections/design.tex | Draft with Algorithm 1; Fig. 1 (timeline) still to draw |
+| 3 Design | sections/design.tex | Draft with Fig. 1 (timeline, from pilot means; redraw with E2 means) and Algorithm 1 |
 | 4 Implementation | sections/implementation.tex | Draft with Table 2 (lines of code); only the source for real test-suite durations is TODO |
 | 5 Evaluation | sections/evaluation.tex | 5.1 Setup drafted; results subsections wait for the Kaggle sessions (docs/KAGGLE_PLAN.md) |
 | 6 Related work | sections/related.tex | Draft |
@@ -31,3 +31,4 @@ No LaTeX is installed on the laptop, so use **Overleaf** (free).
   `python .claude/skills/human-paperwriting/scripts/check_ai_patterns.py paper/sections/*.tex`
   Every HIGH hit apart from the open TODOs must be fixed.
 - **Length:** at most 18 pages in double-column format, references included.
+- **Figures** live in `figures/` and are drawn by scripts, never by hand. Fig. 1: `python -m scripts.make_fig_timeline` (needs `pip install matplotlib` on the laptop). Upload `figures/` to Overleaf together with `sections/`.
