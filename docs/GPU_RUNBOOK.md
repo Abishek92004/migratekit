@@ -1,5 +1,7 @@
 # GPU Runbook (Modal / Kaggle / RunPod / Vast.ai / college cluster)
 
+> **Since 1 Dec every paper experiment runs on Kaggle: see [KAGGLE_PLAN.md](KAGGLE_PLAN.md).** Modal rejected every card we tried. The Modal sections below stay for reference only, and their A10G presets are not used.
+
 ## Fastest path: Modal ($30 free credit a month)
 Everything below (vLLM setup, presets, cost guards) is automated in `scripts/modal_app.py`.
 

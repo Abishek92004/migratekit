@@ -8,7 +8,8 @@
 %  - Loop: migratekit/harness/loop.py (_request traces every attempt with purpose
 %    step/warmup/summary; warm-up and summary tokens go into the job totals; REPEAT_NOTE from
 %    the 2nd identical call, stuck_limit 6; "51 times in a row" from the Kaggle pilot comment).
-%  - Serving flags: scripts/make_kaggle_notebook.py and scripts/modal_app.py (vllm serve ...
+%  - Serving flags: scripts/kaggle_run.py SERVE; vLLM 0.34.0 pinned in the notebook; KV cache of
+%    39,424 tokens from results_kaggle/run3/vllm.log ("GPU KV cache size"). (vllm serve ...
 %    --dtype half --max-model-len 32768 --gpu-memory-utilization 0.90 --enable-prefix-caching
 %    --enable-prompt-tokens-details --enable-auto-tool-choice --tool-call-parser hermes
 %    --reasoning-parser qwen3). T4 has compute capability 7.5, without bfloat16 support.
@@ -60,7 +61,7 @@ All requests use one set of sampling parameters, the ones Qwen recommends for Qw
 
 \subsection{Serving}
 \label{sec:impl-serving}
-We serve the model with vLLM's OpenAI-compatible server. Prefix caching is enabled, and \texttt{--enable-prompt-tokens-details} makes each response report its cached prompt tokens; the Cached column of Table~\ref{tab:gate1} and the per-step cache hits in Section~\ref{sec:eval} come from this field. Tool calls are parsed with vLLM's Hermes-format parser, which Qwen3 uses. On the T4 we run the model in float16, since that GPU does not support bfloat16, with a maximum context of 32K tokens and 90\% of GPU memory given to vLLM. \TODO{flags of the main runs: GPU, model, gpu-memory-utilization per experiment}
+We serve the model with vLLM's OpenAI-compatible server. Prefix caching is enabled, and \texttt{--enable-prompt-tokens-details} makes each response report its cached prompt tokens; the Cached column of Table~\ref{tab:gate1} and the per-step cache hits in Section~\ref{sec:eval} come from this field. Tool calls are parsed with vLLM's Hermes-format parser, which Qwen3 uses. All experiments run on NVIDIA T4 GPUs with vLLM~0.34.0 and Qwen3-8B-AWQ. We run the model in float16, since the T4 does not support bfloat16, with a maximum context of 32K tokens and 90\% of GPU memory given to vLLM, which leaves room for 39,424 tokens of KV cache. On a machine with two T4s we start one server per GPU and run a different experiment against each, so two experiments never share a KV cache.
 
 A polling thread reads the metrics endpoint every 0.5\,s. It records KV-cache usage, the prefix-cache query and hit counters, the numbers of running and waiting requests, and the number of preemptions, and writes every sample to a log next to the job results. The latest KV-cache usage is the memory-pressure signal of Section~\ref{sec:design-when}. The KV-usage metric was renamed between vLLM versions, so the poller accepts both names.
 
