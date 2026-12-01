@@ -1,5 +1,10 @@
-% Evaluation: skeleton until E2, E3, the wait sweep and E5 have run.
-% Results folders: results_kaggle/, results_modal/. Use scripts/summarize_results.py output.
+% Evaluation. Results subsections stay TODO until the Kaggle sessions (docs/KAGGLE_PLAN.md) have run.
+% Numbers only from results_kaggle/ via scripts/summarize_results.py (migratekit/analysis/summarize.py).
+% Setup sources: scripts/kaggle_run.py (PRESETS, SERVE), scripts/run_load.py (policies run in sequence
+%   on one server; repo generated once per experiment, seed 0), migratekit/workloads/longrepo.py,
+%   migratekit/harness/openai_compat.py (temperature 0.7), summarize.py (t-based 95% CI; resume TTFT =
+%   first step call after each compaction). ~1,150 cached tokens on a blocking resume and the 11.4 s
+%   test run: results_kaggle/run3 traces.
 \section{Evaluation}
 \label{sec:eval}
 
@@ -13,10 +18,28 @@ We answer four questions. \TODO{finalise wording once results exist}
 
 \subsection{Setup}
 \label{sec:eval-setup}
-\TODO{GPU (model, memory), vLLM version and flags, model and quantization, maximum context length, gpu-memory-utilization per experiment}
-\TODO{workloads: generated repositories (groups, modules, models per module, size in tokens), task prompt, step limit, emulated test latency of 10\,s and why (our suites run in about 1.5\,s; real suites take longer)}
-\TODO{baselines: no compaction; blocking compaction (CliffCompaction-style rules, same budget and kept turns); \sys{} without warm-up}
-\TODO{metrics with reasons: JCT, resume TTFT p50/p99, stall hidden (share of compaction time overlapped with tool waits), prefix-cache hit rate, task success (tests pass, test files untouched); N runs and 95\% confidence intervals}
+
+\paragraph{Hardware and serving.}
+All experiments run on Kaggle machines with two NVIDIA T4 GPUs of 16\,GB each. Each GPU runs its own vLLM~0.34.0 server, configured as in Section~\ref{sec:impl-serving}: Qwen3-8B-AWQ in float16, prefix caching enabled, a maximum context of 32K tokens and a KV cache of 39,424 tokens. The two servers run different experiments, so no job shares a GPU or a KV cache with a job from another experiment. Within an experiment the policies run one after another on the same server. We do not restart the server between policies, so the KV blocks of the system prompt, the tool definitions and the task (about 1,150 tokens) stay cached from one policy to the next.
+
+\paragraph{Workloads.}
+Every job migrates a copy of a repository generated with a fixed seed (Section~\ref{sec:impl-testbed}), and all jobs of an experiment start from the same repository and the same task prompt. Unless stated otherwise the repository has one group: four modules with 12 models and 91 test functions. The single-agent experiment uses two groups, so that each agent runs long enough to compact several times. Every test run is followed by an extra wait of 10\,s, which makes a test run take about 11.4\,s in total; Section~\ref{sec:eval-wait} varies the wait from 0 to 30\,s. A job may take up to 100 steps, and the finish check may send an agent back to work up to three times.
+
+\paragraph{Policies.}
+We compare four policies. All of them use a context budget of 16,000 tokens, keep the last two turns, write rule-based notes and apply the growth rule of Section~\ref{sec:design-hysteresis}.
+\begin{itemize}
+\item \emph{No compaction.} The context grows until the agent stops. A job whose prompt passes the 32K-token context limit fails.
+\item \emph{Blocking compaction.} The agent compacts right before a model call once its context exceeds the budget (Section~\ref{sec:background}).
+\item \emph{\sys.} The full design of Section~\ref{sec:design}.
+\item \emph{\sys{} without warm-up.} The same triggers and the same background compaction, but no warm-up request. Comparing it with \sys{} isolates the effect of pre-warming.
+\end{itemize}
+All policies share the model, the sampling parameters, the repository, the prompts, the tools, the step limit, the test wait and the finish check. They do not compact at the same moments: \sys{} may compact during a test run once the context reaches 60\% of the budget, while blocking compaction waits until the budget is exceeded. We therefore report the context size before and after each compaction next to its timing. The ablation in Section~\ref{sec:eval-ablation} also changes the budget (8,000 and 24,000 tokens), the number of kept turns (one and four) and the note strategy (notes written by the model).
+
+\paragraph{Metrics.}
+Our end-to-end metric is \emph{job completion time} (JCT): the wall-clock time from the start of a job until its agent stops, without the referee's final test run. JCT is what a user of the agent waits for, but it also depends on how many steps an agent happens to take. We therefore measure the mechanism directly as well. The \emph{resume TTFT} is the time to first token of an agent's first model call after each compaction, which is the call that blocking compaction delays and pre-warming targets; we report it together with the share of that call's prompt served from the prefix cache. Over all agent steps we report the median and 99th-percentile TTFT, the latter because a compaction stall is a rare event within a session. For each policy that compacts in the background we report the share of compactions that overlapped a tool call and the time the agent spent waiting for unfinished background work. We also report task success (all tests pass and no test file changed), since a policy that drops information from the context could save time and still make the agent fail more often. The overhead of \sys{} is the prompt tokens of its warm-up requests. For the experiments with several agents per server we add KV-cache usage and preemptions from the metrics poller.
+
+\paragraph{Repetitions.}
+The agents sample at temperature 0.7, so two jobs on the same repository take different paths. Each configuration runs three jobs, except the concurrency experiment, which runs four jobs at concurrency 2 and 4 and eight at concurrency 8. We give means with 95\% confidence intervals from the $t$ distribution, over jobs for JCT and over compactions for the resume TTFT. With these sample sizes the intervals are wide, and we do not claim a difference between two policies when their intervals overlap.
 
 \subsection{Single agent}
 \label{sec:eval-single}
@@ -28,7 +51,7 @@ We answer four questions. \TODO{finalise wording once results exist}
 
 \subsection{Concurrent agents under memory pressure}
 \label{sec:eval-multi}
-\TODO{E3: concurrency 2, 4, 8 with gpu-memory-utilization 0.6}
+\TODO{E3: concurrency 2, 4 and 8 on the standard server}
 
 \subsection{Ablation and overhead}
 \label{sec:eval-ablation}

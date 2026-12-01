@@ -59,12 +59,37 @@ def load_jobs(exp: Path) -> dict[str, list[dict]]:
     return by_policy
 
 
+def resume_calls(events: list) -> list[tuple]:
+    """(compaction, the agent's first step call after it) for every compaction. That
+    call is the one blocking compaction delays and pre-warming targets."""
+    steps = defaultdict(list)
+    for e in events:
+        if e.type == "llm_call" and e.success and e.purpose == "step":
+            steps[e.agent_id].append(e)
+    out = []
+    for c in (e for e in events if e.type == "compaction"):
+        nxt = min((s for s in steps[c.agent_id] if s.start_ts >= c.end_ts),
+                  key=lambda s: s.start_ts, default=None)
+        if nxt is not None:
+            out.append((c, nxt))
+    return out
+
+
 def trace_stats(paths: list[Path]) -> dict:
     ttft, prompt, cached_prompt, cached, shared = [], 0, 0, 0, 0
     comp_bg, comp_stall, comp_before, comp_after, warm_tokens = [], [], [], [], 0
-    n_comp = 0
+    n_comp = n_overlapped = 0
+    resume_ttft, resume_cached, resume_prompt = [], 0, 0
     for p in paths:
-        for e in read_events(p):
+        events = list(read_events(p))
+        for c, call in resume_calls(events):
+            n_overlapped += bool(c.overlapped)
+            if call.ttft_s is not None:
+                resume_ttft.append(call.ttft_s)
+            if call.cached_tokens is not None:
+                resume_cached += call.cached_tokens
+                resume_prompt += call.prompt_tokens
+        for e in events:
             if e.type == "llm_call" and e.success:
                 if e.purpose == "warmup":
                     warm_tokens += e.prompt_tokens
@@ -99,6 +124,10 @@ def trace_stats(paths: list[Path]) -> dict:
         "tokens_before": statistics.fmean(comp_before) if comp_before else math.nan,
         "tokens_after": statistics.fmean(comp_after) if comp_after else math.nan,
         "warmup_tokens": warm_tokens,
+        "overlapped_share": n_overlapped / n_comp if n_comp else math.nan,
+        "resume_ttft": mean_ci(resume_ttft),
+        "resume_ttft_p50": percentile(resume_ttft, 0.5),
+        "resume_cached": resume_cached / resume_prompt if resume_prompt else math.nan,
     }
 
 
@@ -151,6 +180,17 @@ def summarize_experiment(exp: str | Path) -> str:
             f"| {fmt(t['compaction_bg_s'], digits=2)} | {fmt(t['compaction_stall_s'], digits=2)} "
             f"| {fmt(100 * t['stall_hidden'])}% "
             f"| {fmt(t['tokens_before'], digits=0)} → {fmt(t['tokens_after'], digits=0)} |")
+
+    lines += ["", "| policy | compactions | overlapped a tool call | resume TTFT s (mean ± 95% CI) "
+              "| resume TTFT p50 s | resume cached | warm-up prompt tokens |",
+              "|---|---|---|---|---|---|---|"]
+    for policy in jobs:
+        folders = sorted(exp.glob(f"{policy}_r*"))
+        t = trace_stats([f / "trace.jsonl" for f in folders if (f / "trace.jsonl").exists()])
+        lines.append(
+            f"| {policy} | {t['compactions']} | {fmt(100 * t['overlapped_share'])}% "
+            f"| {fmt(*t['resume_ttft'], digits=2)} | {fmt(t['resume_ttft_p50'], digits=2)} "
+            f"| {fmt(100 * t['resume_cached'])}% | {t['warmup_tokens']} |")
 
     servers = {p: sorted(exp.glob(f"{p}_r*/server.jsonl")) for p in jobs}
     if any(servers.values()):

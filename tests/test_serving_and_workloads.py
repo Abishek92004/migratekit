@@ -144,3 +144,26 @@ def test_load_generator_sends_an_early_stop_back(tmp_path):
     [r] = run_load([JobSpec("j1", "none", 1)], cfg, concurrency=1, run_id="r",
                    log=lambda m: None)
     assert r.success and r.steps == 3, r.error
+
+
+def test_resume_call_is_the_first_step_after_each_compaction(tmp_path):
+    from migratekit.analysis.summarize import trace_stats
+    from migratekit.tracing import CompactionEvent, LLMCallEvent, Tracer
+
+    tr = Tracer(tmp_path / "trace.jsonl")
+
+    def call(agent, t, ttft, cached, purpose="step"):
+        tr.emit(LLMCallEvent(run_id="r", agent_id=agent, start_ts=t, end_ts=t + 1, model="m",
+                             prompt_tokens=1000, completion_tokens=5, ttft_s=ttft,
+                             cached_tokens=cached, purpose=purpose))
+
+    call("a", 0, 1.0, 900)
+    tr.emit(CompactionEvent(run_id="r", agent_id="a", start_ts=2, end_ts=3, strategy="rules",
+                            tokens_before=9000, tokens_after=3000, overlapped=True))
+    call("b", 4, 9.0, 0)                    # another agent: not a's resume call
+    call("a", 5, 0.5, 1, purpose="warmup")  # warm-ups never count as the resume call
+    call("a", 6, 2.0, 800)                  # a's resume call
+    call("a", 8, 3.0, 950)
+    t = trace_stats([tmp_path / "trace.jsonl"])
+    assert t["resume_ttft"][0] == 2.0 and t["resume_cached"] == 0.8
+    assert t["overlapped_share"] == 1.0
