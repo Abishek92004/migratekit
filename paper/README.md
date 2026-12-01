@@ -15,7 +15,7 @@ No LaTeX is installed on the laptop, so use **Overleaf** (free).
 | 1 Introduction | sections/introduction.tex | Draft |
 | 2 Background and motivation | sections/background.tex | Draft, with Table 1 (Gate 1) |
 | 3 Design | sections/design.tex | Draft with Algorithm 1; Fig. 1 (timeline) still to draw |
-| 4 Implementation | sections/implementation.tex | Draft with Table 2 (lines of code); main-run serving flags and test-delay source still TODO |
+| 4 Implementation | sections/implementation.tex | Draft with Table 2 (lines of code); only the source for real test-suite durations is TODO |
 | 5 Evaluation | sections/evaluation.tex | 5.1 Setup drafted; results subsections wait for the Kaggle sessions (docs/KAGGLE_PLAN.md) |
 | 6 Related work | sections/related.tex | Draft |
 | 7 Limitations | sections/limitations.tex | Notes |
