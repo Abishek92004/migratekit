@@ -1,6 +1,6 @@
 # Experiment plan on Kaggle (all paper results)
 
-Modal rejected every card we tried, so every experiment runs on Kaggle's free **GPU T4 x2**.
+Every experiment runs on NVIDIA T4s: Kaggle's free **GPU T4 x2**, and since 3 Dec also Modal machines with two T4s (see below).
 Every result in the paper therefore comes from:
 
 - one NVIDIA T4 per experiment queue (16 GB, compute capability 7.5),
@@ -33,12 +33,28 @@ python -m scripts.kaggle_run --preset s2 --dry-run
 | Tue 1 Dec | `pilot` | none, blocking | shadow, shadow_nowarm | 2–3 |
 | **Gate** | | Continue only if some jobs succeed and both queues ran. | | |
 | Tue 1 → Wed 2 Dec (overnight) | `s2` | E2: one agent at a time, 2-group repo, 4 policies × 3 jobs | Wait sweep: 0/5/15/30 s, blocking vs shadow | ~10 |
-| Wed 2 → Thu 3 Dec | `s3` | E3: 4 jobs at concurrency 2, then 4 | E3: 8 jobs at concurrency 8 | ~8 |
-| Thu 3 → Fri 4 Dec | `s4` | E5: budget 8K, budget 24K, LLM summaries | E5: keep 1 turn, keep 4 turns | ~5 |
-| Fri 4 → Sun 6 Dec | spare | a second E2 repeat, or reruns of whatever failed | | |
+| Thu 3 Dec, Kaggle | `s3` | E3: 4 jobs at concurrency 2, then 4 | E3: 8 jobs at concurrency 8 | ~8–11 |
+| Thu 3 Dec, Modal | `smoke` | one short blocking job | one short shadow job | ~0.3 |
+| Thu 3 → Fri 4 Dec, Modal | `s4` | E5: budget 8K, budget 24K, LLM summaries | E5: keep 1 turn, keep 4 turns | ~5 |
+| Fri 4 Dec, Modal | `e2rep` | E2 replication: blocking, shadow | E2 replication: shadow_nowarm, none | ~4–5 |
+| Fri 4 → Sun 6 Dec | spare (Kaggle) | reruns of whatever failed | | |
 | Fri 4 → Fri 11 Dec | | evaluation section, figures, final paper | | |
 
-Total: about 26 GPU hours, which fits one weekly quota of about 30 hours. Check the remaining quota on Kaggle's GPU settings before each session. If a session ends early because it hit the deadline, the jobs it finished are still in `results.zip`.
+Kaggle total: about 22 GPU hours this week (pilot, s2, s3), within the weekly quota of about 30 hours. Modal total: about 10 hours on a machine with two T4s, roughly $16 of the $30 free credit (see below). Check the remaining quota on Kaggle's GPU settings before each session. If a session ends early because it hit the deadline, the jobs it finished are still in `results.zip`.
+
+## Modal: the same sessions on the same GPU type
+Since 3 Dec the Modal workspace has a payment method (the `smoke` session checks that GPUs actually start). Modal rents T4s too, so its runs keep the paper on one GPU type: `scripts/modal_app.py` rents a machine with two T4s and runs `scripts/kaggle_run.py` unchanged (same presets, vLLM 0.34.0, model and flags). **Each experiment runs entirely on one platform**, so no table mixes Kaggle and Modal machines; the paper states which experiments ran where. The E2 replication (`e2rep`) is reported next to E2 as a check on a second machine, not pooled with it.
+
+```
+modal run scripts/modal_app.py --preset smoke --hours 0.5
+modal run scripts/modal_app.py --preset s4 --hours 6
+modal run scripts/modal_app.py --preset e2rep --hours 6
+```
+**Money:** the workspace has a $30 usage limit and a $0 spend limit, so runs stop when the free credit is used up and the card is not charged. Plan to use at most about $25. Volume storage is billed even after the credit runs out, so when the paper's runs are finished, delete both volumes:
+```
+modal volume delete migratekit-cache
+modal volume delete migratekit-results
+```
 
 ## Why the setup changed from the Modal plan
 - **T4 instead of A10G:** no working card for Modal.

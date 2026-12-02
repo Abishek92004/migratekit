@@ -74,6 +74,22 @@ PRESETS: dict[str, list[list[str]]] = {
              experiment("e3_c4", f"--groups 1 --jobs 4 --concurrency 4 {ALL} {STD} {WAIT}")),
         lane(experiment("e3_c8", f"--groups 1 --jobs 8 --concurrency 8 {ALL} {STD} {WAIT}")),
     ],
+    # Before the first paid session on a new platform, about 15-20 min: both GPUs start,
+    # and one short job per lane runs end to end. Not a paper result.
+    "smoke": [
+        lane(experiment("smoke_a", f"--groups 1 --jobs 1 --concurrency 1 --policies blocking "
+                                   f"--budget 16000 --max-steps 8 --test-latency 0")),
+        lane(experiment("smoke_b", f"--groups 1 --jobs 1 --concurrency 1 --policies shadow "
+                                   f"--budget 16000 --max-steps 8 --test-latency 0")),
+    ],
+    # E2 replication on a second machine (Modal, about 4-5 h): three more jobs per policy,
+    # reported next to E2, not pooled with it.
+    "e2rep": [
+        lane(experiment("e2rep_a", f"--groups 2 --jobs 3 --concurrency 1 "
+                                   f"--policies blocking,shadow {STD} {WAIT}")),
+        lane(experiment("e2rep_b", f"--groups 2 --jobs 3 --concurrency 1 "
+                                   f"--policies shadow_nowarm,none {STD} {WAIT}")),
+    ],
     # S4, about 4-5 h: E5, one setting changed at a time, blocking against shadow.
     "s4": [
         lane(*[experiment(f"e5_{n}", f"--groups 1 --jobs 3 --concurrency 3 {PAIR} "
