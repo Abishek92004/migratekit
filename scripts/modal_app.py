@@ -1,8 +1,9 @@
-"""Runs a GPU session on Modal: the same sessions as on Kaggle, on a machine with two T4s.
+"""Runs a GPU session on Modal with scripts/kaggle_run.py, unchanged.
 
-Every paper result comes from NVIDIA T4s, so Modal rents T4s too, and the container runs
-scripts/kaggle_run.py unchanged: one vLLM 0.34.0 server per GPU, one queue of experiments
-per server, the same presets. Only the machine around the GPUs differs.
+The main study runs on NVIDIA T4s, so its presets rent a machine with two T4s, like
+Kaggle's: one vLLM 0.34.0 server per GPU, one queue of experiments per server. The a10g_*
+presets rent one A10G and serve Qwen3-14B instead, a separate check on a stronger GPU and
+model that is never pooled with the T4 results. kaggle_run.setup() picks GPU and model.
 
 One-time setup on the laptop:
     pip install modal
@@ -11,7 +12,8 @@ One-time setup on the laptop:
 Run a session (it downloads results_modal/<preset>_<time>.zip at the end):
     modal run scripts/modal_app.py --preset smoke --hours 0.5     # first: check the GPUs start
     modal run scripts/modal_app.py --preset s4 --hours 6
-    modal run scripts/modal_app.py --preset e2rep --hours 6
+    modal run scripts/modal_app.py --preset a10g_check --hours 0.5
+    modal run scripts/modal_app.py --preset a10g_e2 --hours 9
 
 Cost guards. kaggle_run stops every queue at --hours and always writes results.zip, and
 Modal stops the container 30 minutes after that at the latest. The workspace has a $30
@@ -32,10 +34,9 @@ from pathlib import Path
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
-GPU = "T4:2"
-# About $0.59 per T4-hour plus CPU and memory; check modal.com/pricing. Used for the
-# estimate printed before a run, never for limits.
-APPROX_USD_PER_HOUR = 2 * 0.59 + 0.45
+# Approximate USD per hour, GPUs plus cpu=4 and 32 GB of memory; check modal.com/pricing.
+# Used only for the estimate printed before a run, never for limits.
+APPROX_USD_PER_HOUR = {"T4:2": 2 * 0.59 + 0.45, "A10G": 1.10 + 0.45}
 
 # Never upload secrets, local results, traces or the virtualenv.
 SKIP_PARTS = {".venv", ".git", "traces", "results", "results_modal", "results_kaggle", "kaggle",
@@ -64,9 +65,9 @@ results_vol = modal.Volume.from_name("migratekit-results", create_if_missing=Tru
 app = modal.App("migratekit", image=image)
 
 
-@app.function(gpu=GPU, cpu=4, memory=32768, timeout=4 * 3600,
+@app.function(gpu="T4:2", cpu=4, memory=32768, timeout=4 * 3600,
               volumes={"/cache": cache, "/results": results_vol})
-def run_session(preset: str, hours: float) -> bytes:
+def run_session(preset: str, hours: float, gpu: str) -> bytes:
     tag = f"{preset}_{time.strftime('%m%d_%H%M')}"
     run_dir = Path("/results") / tag
     (run_dir / "results").mkdir(parents=True)
@@ -74,7 +75,7 @@ def run_session(preset: str, hours: float) -> bytes:
     os.symlink(run_dir / "results", "results")    # run_load writes straight into the volume
     env = subprocess.run("nvidia-smi; pip show vllm | head -2; python --version", shell=True,
                          capture_output=True, text=True).stdout
-    (run_dir / "env.txt").write_text(env + f"\npreset={preset} gpu={GPU}\n")
+    (run_dir / "env.txt").write_text(env + f"\npreset={preset} gpu={gpu}\n")
     subprocess.run(["python", "-u", "-m", "scripts.kaggle_run", "--preset", preset,
                     "--hours", str(hours), "--out", str(run_dir)])
     results_vol.commit()
@@ -87,16 +88,17 @@ def main(preset: str = "smoke", hours: float = 0.5):
     import sys
 
     sys.path.insert(0, str(ROOT))
-    from scripts.kaggle_run import PRESETS
+    from scripts.kaggle_run import PRESETS, setup
 
     if preset not in PRESETS:
         raise SystemExit(f"unknown preset {preset}; choose from {', '.join(sorted(PRESETS))}")
     if not 0 < hours <= 12:
         raise SystemExit("--hours must be between 0 and 12")
-    print(f"{preset} on {GPU}: at most {hours} h of experiments, about "
-          f"${(hours + 0.5) * APPROX_USD_PER_HOUR:.2f} worst case (approximate rates)")
-    fn = run_session.with_options(timeout=int(hours * 3600) + 1800)
-    data = fn.remote(preset, hours)
+    gpu, model, _ = setup(preset)
+    print(f"{preset} on {gpu} with {model}: at most {hours} h of experiments, about "
+          f"${(hours + 0.5) * APPROX_USD_PER_HOUR[gpu]:.2f} worst case (approximate rates)")
+    fn = run_session.with_options(gpu=gpu, timeout=int(hours * 3600) + 1800)
+    data = fn.remote(preset, hours, gpu)
     if not data:
         raise SystemExit("no results.zip came back; fetch the volume: "
                          "modal volume get migratekit-results / results_modal/")

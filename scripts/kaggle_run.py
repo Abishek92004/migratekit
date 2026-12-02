@@ -29,11 +29,14 @@ import urllib.request
 from pathlib import Path
 
 MODEL = "Qwen/Qwen3-8B-AWQ"   # 4-bit, about 6 GB; the 14B model does not fit next to a KV cache
-# The KV cache is fixed at 616 blocks of 64 tokens (39,424 tokens). Left to its own memory
-# profiling, vLLM gave the server started second 44,032 tokens on Kaggle and on Modal alike
-# (it measured less peak activation memory), so the two queues of a session differed.
+MODEL_14B = "Qwen/Qwen3-14B-AWQ"   # about 9.6 GB: on a 24 GB A10G it leaves ~60K tokens of KV
+# On T4s the KV cache is fixed at 616 blocks of 64 tokens (39,424 tokens). Left to its own
+# memory profiling, vLLM gave the server started second 44,032 tokens on Kaggle and on Modal
+# alike (it measured less peak activation memory), so the two queues of a session differed.
+# A10G sessions run one server, so they keep vLLM's own sizing (recorded in vllm_0.log).
+T4_BLOCKS = 616
 SERVE = ("vllm serve {model} --port {port} --dtype half --max-model-len 32768 "
-         "--gpu-memory-utilization 0.90 --num-gpu-blocks-override 616 "
+         "--gpu-memory-utilization 0.90{blocks} "
          "--enable-prefix-caching --enable-prompt-tokens-details "
          "--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3")
 LOAD = "python -u -m scripts.run_load --runner local --metrics --retries 3 --retry-delay 2"
@@ -94,6 +97,22 @@ PRESETS: dict[str, list[list[str]]] = {
         lane(experiment("e2rep_b", f"--groups 2 --jobs 3 --concurrency 1 "
                                    f"--policies shadow_nowarm,none {STD} {WAIT}")),
     ],
+    # A10G + Qwen3-14B (Modal, one GPU), a check on a stronger GPU and model; never pooled
+    # with the T4 results. a10g_check: about 15 min, the model loads and one short job runs.
+    "a10g_check": [
+        lane(experiment("check_14b", f"--groups 1 --jobs 1 --concurrency 1 --policies blocking "
+                                     f"--budget 16000 --max-steps 8 --test-latency 0")),
+    ],
+    # Gate 1 with the T4 settings, then E2 with all four policies. About 8-9 h.
+    "a10g_e2": [
+        lane([f"python -u -m scripts.bench_warmup --model {MODEL_14B} --lengths 2000,4000,8000 "
+              "--full-ratio 3 --repeats 3 | tee results/gate1_a10g_14b.txt"],
+             experiment("e2_14b", f"--groups 2 --jobs 3 --concurrency 1 {ALL} {STD} {WAIT}")),
+    ],
+    # Only if the 14B agents complete migrations: three more jobs per policy. About 8 h.
+    "a10g_e2b": [
+        lane(experiment("e2_14b_set2", f"--groups 2 --jobs 3 --concurrency 1 {ALL} {STD} {WAIT}")),
+    ],
     # S4, about 4-5 h: E5, one setting changed at a time, blocking against shadow.
     "s4": [
         lane(*[experiment(f"e5_{n}", f"--groups 1 --jobs 3 --concurrency 3 {PAIR} "
@@ -106,6 +125,15 @@ PRESETS: dict[str, list[list[str]]] = {
                             ("keep4", "--budget 16000 --keep-turns 4"))]),
     ],
 }
+
+
+# Sessions that run on one A10G with the 14B model; every other preset runs on two T4s.
+A10G = {"a10g_check", "a10g_e2", "a10g_e2b"}
+
+
+def setup(preset: str) -> tuple[str, str, int | None]:
+    """(Modal GPU spec, model, fixed KV blocks or None) for a preset."""
+    return ("A10G", MODEL_14B, None) if preset in A10G else ("T4:2", MODEL, T4_BLOCKS)
 
 
 def lane_env(i: int, model: str) -> dict[str, str]:
@@ -124,9 +152,10 @@ def _stop(proc: subprocess.Popen) -> None:
         time.sleep(wait_s)
 
 
-def start_server(i: int, model: str, out: Path) -> subprocess.Popen:
+def start_server(i: int, model: str, out: Path, blocks: int | None) -> subprocess.Popen:
     log = out / f"vllm_{i}.log"
-    cmd = SERVE.format(model=model, port=8000 + i)
+    cmd = SERVE.format(model=model, port=8000 + i,
+                       blocks=f" --num-gpu-blocks-override {blocks}" if blocks else "")
     proc = subprocess.Popen(f"{cmd} > {log} 2>&1", shell=True, start_new_session=True,
                             env={**os.environ, "CUDA_VISIBLE_DEVICES": str(i)})
     for _ in range(180):                  # up to 15 min (the first server downloads the model)
@@ -146,13 +175,16 @@ def start_server(i: int, model: str, out: Path) -> subprocess.Popen:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", required=True, choices=sorted(PRESETS))
-    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--model", default=None, help="default: the preset's model (see setup)")
     ap.add_argument("--hours", type=float, default=11.0,
                     help="stop every lane this long after the start (Kaggle stops at 12 h)")
     ap.add_argument("--out", default="/kaggle/working", help="logs and results.zip go here")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     args = ap.parse_args()
     lanes = PRESETS[args.preset]
+    _, model, blocks = setup(args.preset)
+    args.model = args.model or model
+    print(f"model {args.model}, KV blocks {blocks or 'sized by vLLM'}")
 
     for i, cmds in enumerate(lanes):
         print(f"lane {i} (GPU {i}, port {8000 + i}):")
@@ -163,7 +195,7 @@ def main() -> None:
 
     t0 = time.time()
     out = Path(args.out)
-    servers = [start_server(i, args.model, out) for i in range(len(lanes))]  # one at a time
+    servers = [start_server(i, args.model, out, blocks) for i in range(len(lanes))]  # in turn
     runs = []
     for i, cmds in enumerate(lanes):
         log = (out / f"lane_{i}.log").open("w", encoding="utf-8")
