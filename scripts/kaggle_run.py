@@ -33,7 +33,8 @@ SERVE = ("vllm serve {model} --port {port} --dtype half --max-model-len 32768 "
          "--gpu-memory-utilization 0.90 --enable-prefix-caching --enable-prompt-tokens-details "
          "--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3")
 LOAD = "python -u -m scripts.run_load --runner local --metrics --retries 3 --retry-delay 2"
-ALL = "--policies none,blocking,shadow,shadow_nowarm"
+# "none" runs last: its jobs are the longest, and the deadline should cut them, not the others.
+ALL = "--policies blocking,shadow,shadow_nowarm,none"
 PAIR = "--policies blocking,shadow"
 WAIT = "--test-latency 10"          # emulated test-suite time; the wait sweep varies it
 STD = "--budget 16000 --max-steps 100"

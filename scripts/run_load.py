@@ -56,7 +56,7 @@ def main() -> None:
                     help="extra seconds added to every run_tests call (emulates slower suites)")
     ap.add_argument("--metrics", action="store_true", help="poll vLLM /metrics (KV pressure)")
     ap.add_argument("--no-hints", action="store_true")
-    ap.add_argument("--finish-checks", type=int, default=3,
+    ap.add_argument("--finish-checks", type=int, default=5,
                     help="when an agent stops, run the full suite and send it back if it "
                          "fails, at most this many times (0 = off)")
     ap.add_argument("--retries", type=int, default=6, help="LLM call attempts")

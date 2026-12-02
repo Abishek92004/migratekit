@@ -7,7 +7,7 @@ Every result in the paper therefore comes from:
 - vLLM **0.34.0** (pinned in the notebook) with the flags in `scripts/kaggle_run.py`,
 - **Qwen/Qwen3-8B-AWQ**, thinking off, Qwen's sampling settings,
 - budget 16,000 tokens, at most 100 steps, a 10 s emulated test wait (except in the wait sweep),
-- the finish check (`--finish-checks 3`).
+- the finish check (`--finish-checks 5`).
 
 **Never mix in results from another GPU, model or vLLM version.**
 

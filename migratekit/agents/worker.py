@@ -13,6 +13,13 @@ Pydantic v1 -> v2 quick reference:
 - Config key allow_mutation = False becomes model_config = ConfigDict(frozen=True)
 - @root_validator over a values dict becomes @model_validator(mode="after") on a method
   def check(self): ... that reads self.field and returns self
+- Never put @classmethod under @model_validator(mode="after"). Pydantic 2.12+ deprecates
+  that, and the tests treat the warning as an error. Write it exactly like this:
+      @model_validator(mode="after")
+      def check_range(self):
+          if self.low >= self.high:
+              raise ValueError("low must be below high")
+          return self
 """
 
 _BASE = """You are a code migration agent. You migrate a Python repository from Pydantic v1 to Pydantic v2.

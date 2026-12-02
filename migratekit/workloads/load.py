@@ -27,19 +27,29 @@ from migratekit.tracing import Tracer
 # 8B agent ran only the first module's tests and stopped once they passed.
 FINISH_NOTE = (
     "[harness] You stopped, but the full test suite does not pass yet, so the task is "
-    "not done.\nFailing test files{more}:\n{files}\n"
-    "Read the application files these tests import, migrate them, and run the tests "
-    "again. Stop only when run_tests with no target returns PASSED."
+    "not done.\nFailing test files{more}:\n{files}\n{errors}"
+    "Fix the first error first: a module that fails to import also breaks the tests of "
+    "every module that imports it. Then run the tests again. Stop only when run_tests "
+    "with no target returns PASSED."
 )
 _FAILING = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)", re.M)
+# Where an error happened in the application code, and what it was (pytest --tb=short).
+_APP_FRAME = re.compile(r"^(app[/\\]\S+?\.py:\d+: .*)$", re.M)
+_ERROR_LINE = re.compile(r"^(E {3}.*)$", re.M)
 
 
 def finish_note(test_output: str) -> str:
+    """In the 2 Dec pilot the note named only test files, so agents edited the modules
+    those tests covered instead of the one module whose import error broke them all."""
     files = list(dict.fromkeys(_FAILING.findall(test_output)))
     more = (" (pytest stops after 5 failures, so more may fail)"
             if "stopping after" in test_output else "")
     listing = "\n".join(f"- {f}" for f in files) or test_output[-800:]
-    return FINISH_NOTE.format(more=more, files=listing)
+    found = [m[:300] for m in dict.fromkeys(_APP_FRAME.findall(test_output))][:4] \
+        + [m[:300] for m in dict.fromkeys(_ERROR_LINE.findall(test_output))][:4]
+    errors = ("Errors from the test output:\n" + "\n".join(f"  {e}" for e in found) + "\n"
+              if found else "")
+    return FINISH_NOTE.format(more=more, files=listing, errors=errors)
 
 
 @dataclass
@@ -85,7 +95,7 @@ class LoadConfig:
     pressure_fn: Callable[[], float | None] | None = None
     retries: int = 6
     retry_delay_s: float = 10.0
-    finish_checks: int = 3               # full-suite checks when the agent stops; 0 = off
+    finish_checks: int = 5               # full-suite checks when the agent stops; 0 = off
 
 
 def run_job(spec: JobSpec, cfg: LoadConfig, tracer: Tracer, run_id: str) -> JobResult:

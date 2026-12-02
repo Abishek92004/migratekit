@@ -40,6 +40,11 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
   - Resume TTFT after a compaction: blocking 5.6–11.8 s (~1,150 cached), shadow 5.2–5.4 s (~3,700 cached, ~1,100 uncached, mostly the new test output).
   - Still 0/8: every agent read only module 1, ran only its test file, and stopped when it passed. Fix: a finish check (`--finish-checks 3`): when the agent stops, the harness runs the full suite and, if it fails, sends back the failing test files.
   - The work ended after about 2 h, but the version ran to Kaggle's 12 h limit because `server.terminate()` stopped only the shell, not vLLM. The output was still saved. Fix: vLLM now runs in its own process group, and the last cell kills the whole group.
+- **What the fourth Kaggle pilot (2 Dec, two GPUs, 100 steps, finish check) found:** see results_kaggle/pilot.
+  - The two-GPU session worked and finished in 2.9 h.
+  - Resume TTFT after a compaction: blocking 9.86 ± 2.18 s (8 compactions, 28% cached), shadow without warm-up 6.98 ± 2.75 s (8, 35%), ShadowCompact 2.57 ± 1.23 s (10, 87% cached, all overlapped a test run, 0.18 s mean stall).
+  - Without compaction both jobs crashed at the 32K limit after 88-101 min.
+  - Still 0/8, but three jobs removed every v1 construct and one passed 81/91 tests. Most remaining failures: `@model_validator(mode="after")` on a `@classmethod`, which Pydantic 2.12+ deprecates (an error under `-W error`). Since modules import each other in a chain, one bad module also breaks the tests of every later module, and the finish check only named test files. Fixes: an explicit cheat-sheet rule with the correct form, error lines in the finish-check message, 5 finish checks instead of 3, and `none` runs last so a session deadline cuts it first.
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.

@@ -121,6 +121,22 @@ def test_finish_note_lists_failing_test_files():
     note = finish_note(out)
     assert "- tests/g1/test_m2_warehouses.py\n- tests/g1/test_m3_coupons.py\n" in note
     assert "more may fail" in note
+    assert "Errors from the test output" not in note      # none in this output
+
+
+def test_finish_note_points_at_the_import_error():
+    out = ("FAILED (exit code 1)\n"
+           "app/g1/m2_warehouses.py:37: in Warehouse\n"
+           "    @model_validator(mode='after')\n"
+           "E   pydantic.warnings.PydanticDeprecatedSince212: Using `@model_validator` with "
+           "mode='after' on a classmethod is deprecated.\n"
+           "app/g1/m3_coupons.py:5: in <module>\n"
+           "ERROR tests/g1/test_m3_coupons.py - pydantic.warnings.Pyd...\n")
+    note = finish_note(out)
+    assert "  app/g1/m2_warehouses.py:37: in Warehouse\n" in note
+    assert "on a classmethod is deprecated" in note
+    assert note.index("m2_warehouses.py:37") < note.index("m3_coupons.py:5")
+    assert "Fix the first error first" in note
 
 
 def test_load_generator_sends_an_early_stop_back(tmp_path):
