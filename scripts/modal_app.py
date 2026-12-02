@@ -51,9 +51,11 @@ def _ignore(path: Path) -> bool:
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("git", "curl")
-    # vLLM pinned to the version of every Kaggle run (see the notebook).
-    .pip_install("vllm==0.34.0", "openai>=1.40", "mcp>=1.2,<2", "pydantic>=2.5", "pytest>=8.0",
-                 "python-dotenv>=1.0", "rich>=13.0", "typer>=0.12")
+    # Two steps, in the Kaggle notebook's order: vLLM pinned to the version of every Kaggle
+    # run, then the project requirements. In one step pip rejects mcp<2 next to vLLM 0.34.0;
+    # the experiments never import mcp (only the multi-agent mode does).
+    .pip_install("vllm==0.34.0")
+    .pip_install_from_requirements(str(ROOT / "requirements.txt"))
     .env({"HF_HOME": "/cache/hf", "PYTHONUNBUFFERED": "1"})
     .add_local_dir(ROOT, "/root/migratekit", ignore=_ignore)
 )

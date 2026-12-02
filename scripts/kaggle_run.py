@@ -29,8 +29,12 @@ import urllib.request
 from pathlib import Path
 
 MODEL = "Qwen/Qwen3-8B-AWQ"   # 4-bit, about 6 GB; the 14B model does not fit next to a KV cache
+# The KV cache is fixed at 616 blocks of 64 tokens (39,424 tokens). Left to its own memory
+# profiling, vLLM gave the server started second 44,032 tokens on Kaggle and on Modal alike
+# (it measured less peak activation memory), so the two queues of a session differed.
 SERVE = ("vllm serve {model} --port {port} --dtype half --max-model-len 32768 "
-         "--gpu-memory-utilization 0.90 --enable-prefix-caching --enable-prompt-tokens-details "
+         "--gpu-memory-utilization 0.90 --num-gpu-blocks-override 616 "
+         "--enable-prefix-caching --enable-prompt-tokens-details "
          "--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3")
 LOAD = "python -u -m scripts.run_load --runner local --metrics --retries 3 --retry-delay 2"
 # "none" runs last: its jobs are the longest, and the deadline should cut them, not the others.
