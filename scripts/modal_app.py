@@ -9,11 +9,10 @@ One-time setup on the laptop:
     pip install modal
     modal setup                      # opens the browser to log in
 
-Run a session (it downloads results_modal/<preset>_<time>.zip at the end):
-    modal run scripts/modal_app.py --preset smoke --hours 0.5     # first: check the GPUs start
-    modal run scripts/modal_app.py --preset s4 --hours 6
-    modal run scripts/modal_app.py --preset a10g_check --hours 0.5
-    modal run scripts/modal_app.py --preset a10g_e2 --hours 9
+Run a session (with --detach it keeps running if the laptop goes offline):
+    modal run --detach scripts/modal_app.py --preset smoke --hours 0.5 --wait   # waits, downloads
+    modal run --detach scripts/modal_app.py --preset s4 --hours 6               # returns at once
+    modal run --detach scripts/modal_app.py --preset a10g_e2 --hours 9
 
 Cost guards. kaggle_run stops every queue at --hours and always writes results.zip, and
 Modal stops the container 30 minutes after that at the latest. The workspace has a $30
@@ -67,8 +66,7 @@ app = modal.App("migratekit", image=image)
 
 @app.function(gpu="T4:2", cpu=4, memory=32768, timeout=4 * 3600,
               volumes={"/cache": cache, "/results": results_vol})
-def run_session(preset: str, hours: float, gpu: str) -> bytes:
-    tag = f"{preset}_{time.strftime('%m%d_%H%M')}"
+def run_session(preset: str, hours: float, gpu: str, tag: str) -> bytes:
     run_dir = Path("/results") / tag
     (run_dir / "results").mkdir(parents=True)
     os.chdir("/root/migratekit")
@@ -84,7 +82,10 @@ def run_session(preset: str, hours: float, gpu: str) -> bytes:
 
 
 @app.local_entrypoint()
-def main(preset: str = "smoke", hours: float = 0.5):
+def main(preset: str = "smoke", hours: float = 0.5, wait: bool = False):
+    """Without --wait the session is handed to Modal and this returns at once, so the
+    laptop may sleep or lose its network (on 3 Dec a DNS failure on the laptop stopped a
+    waiting run). Run it with `modal run --detach` and fetch the results when it ends."""
     import sys
 
     sys.path.insert(0, str(ROOT))
@@ -98,7 +99,14 @@ def main(preset: str = "smoke", hours: float = 0.5):
     print(f"{preset} on {gpu} with {model}: at most {hours} h of experiments, about "
           f"${(hours + 0.5) * APPROX_USD_PER_HOUR[gpu]:.2f} worst case (approximate rates)")
     fn = run_session.with_options(gpu=gpu, timeout=int(hours * 3600) + 1800)
-    data = fn.remote(preset, hours, gpu)
+    tag = f"{preset}_{time.strftime('%m%d_%H%M')}"
+    if not wait:
+        call = fn.spawn(preset, hours, gpu, tag)
+        print(f"started {tag} (call {call.object_id}). When it has ended, fetch the results:")
+        print(f"  modal volume get migratekit-results {tag}/results.zip results_modal/{tag}.zip")
+        print(f"Progress: modal volume get --force migratekit-results {tag}/lane_0.log -")
+        return
+    data = fn.remote(preset, hours, gpu, tag)
     if not data:
         raise SystemExit("no results.zip came back; fetch the volume: "
                          "modal volume get migratekit-results / results_modal/")
