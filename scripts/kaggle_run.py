@@ -103,11 +103,15 @@ PRESETS: dict[str, list[list[str]]] = {
         lane(experiment("check_14b", f"--groups 1 --jobs 1 --concurrency 1 --policies blocking "
                                      f"--budget 16000 --max-steps 8 --test-latency 0")),
     ],
-    # Gate 1 with the T4 settings, then E2 with all four policies. About 8-9 h.
+    # E2 with all four policies. About 5-8 h. Gate 1 with the T4 settings ran on 2 Dec in a
+    # first a10g_e2 session, stopped afterwards by a network failure on the laptop
+    # (results_modal/a10g_gate1/gate1_a10g_14b.txt); a10g_gate1 repeats it on its own.
     "a10g_e2": [
+        lane(experiment("e2_14b", f"--groups 2 --jobs 3 --concurrency 1 {ALL} {STD} {WAIT}")),
+    ],
+    "a10g_gate1": [
         lane([f"python -u -m scripts.bench_warmup --model {MODEL_14B} --lengths 2000,4000,8000 "
-              "--full-ratio 3 --repeats 3 | tee results/gate1_a10g_14b.txt"],
-             experiment("e2_14b", f"--groups 2 --jobs 3 --concurrency 1 {ALL} {STD} {WAIT}")),
+              "--full-ratio 3 --repeats 3 | tee results/gate1_a10g_14b.txt"]),
     ],
     # Only if the 14B agents complete migrations: three more jobs per policy. About 8 h.
     "a10g_e2b": [
@@ -128,7 +132,7 @@ PRESETS: dict[str, list[list[str]]] = {
 
 
 # Sessions that run on one A10G with the 14B model; every other preset runs on two T4s.
-A10G = {"a10g_check", "a10g_e2", "a10g_e2b"}
+A10G = {"a10g_check", "a10g_gate1", "a10g_e2", "a10g_e2b"}
 
 
 def setup(preset: str) -> tuple[str, str, int | None]:
