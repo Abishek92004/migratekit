@@ -51,6 +51,8 @@ def main() -> None:
     ap.add_argument("--strategy", choices=["rules", "llm"], default="rules")
     ap.add_argument("--keep-turns", type=int, default=2)
     ap.add_argument("--max-steps", type=int, default=60)
+    ap.add_argument("--max-total-tokens", type=int, default=1_000_000,
+                    help="stop a job once its prompt and output tokens reach this")
     ap.add_argument("--runner", choices=["docker", "local"], default="docker")
     ap.add_argument("--test-latency", type=float, default=0.0,
                     help="extra seconds added to every run_tests call (emulates slower suites)")
@@ -104,7 +106,7 @@ def main() -> None:
                 use_hints=not args.no_hints, policy_kw=policy_kw,
                 pressure_fn=poller.kv_pressure if poller else None,
                 retries=args.retries, retry_delay_s=args.retry_delay,
-                finish_checks=args.finish_checks,
+                finish_checks=args.finish_checks, max_total_tokens=args.max_total_tokens,
             )
             print(f"\n== {policy} repeat {rep}: {args.jobs} jobs, concurrency {args.concurrency} ==")
             if poller:

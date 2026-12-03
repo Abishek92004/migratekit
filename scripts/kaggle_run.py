@@ -113,16 +113,29 @@ PRESETS: dict[str, list[list[str]]] = {
         lane([f"python -u -m scripts.bench_warmup --model {MODEL_14B} --lengths 2000,4000,8000 "
               "--full-ratio 3 --repeats 3 | tee results/gate1_a10g_14b.txt"]),
     ],
-    # Only if the 14B agents complete migrations: three more jobs per policy. About 8 h.
+    # Task success with the 14B model, about 2.5-3 h. In a10g_e2 every compacting job hit
+    # 100 steps with about half of the 2-group repo migrated, so this set uses 1 group and
+    # 200 steps, and a token budget that 200 steps cannot reach. Not an E2 repeat.
     "a10g_e2b": [
-        lane(experiment("e2_14b_set2", f"--groups 2 --jobs 3 --concurrency 1 {ALL} {STD} {WAIT}")),
+        lane(experiment("success_14b", f"--groups 1 --jobs 3 --concurrency 1 {ALL} "
+                                       f"--budget 16000 --max-steps 200 "
+                                       f"--max-total-tokens 3000000 {WAIT}")),
     ],
-    # S4, about 4-5 h: E5, one setting changed at a time, blocking against shadow.
-    "s4": [
+    # S5 (Modal, about 4-4.5 h): E3 at concurrency 4, cut off in s3, rerun whole on one
+    # platform without "none" (it fails at the context limit already at concurrency 2) |
+    # E5's budget sweep.
+    "s5": [
+        lane(experiment("e3m_c4", f"--groups 1 --jobs 4 --concurrency 4 "
+                                  f"--policies blocking,shadow,shadow_nowarm {STD} {WAIT}")),
         lane(*[experiment(f"e5_{n}", f"--groups 1 --jobs 3 --concurrency 3 {PAIR} "
                                      f"--max-steps 100 {WAIT} {x}")
-               for n, x in (("b8k", "--budget 8000"), ("b24k", "--budget 24000"),
-                            ("llm", "--budget 16000 --strategy llm"))]),
+               for n, x in (("b8k", "--budget 8000"), ("b24k", "--budget 24000"))]),
+    ],
+    # S4, about 4 h: the rest of E5 (the budget sweep runs in s5), one setting changed at a
+    # time, blocking against shadow.
+    "s4": [
+        lane(experiment("e5_llm", f"--groups 1 --jobs 3 --concurrency 3 {PAIR} "
+                                  f"--max-steps 100 {WAIT} --budget 16000 --strategy llm")),
         lane(*[experiment(f"e5_{n}", f"--groups 1 --jobs 3 --concurrency 3 {PAIR} "
                                      f"--max-steps 100 {WAIT} {x}")
                for n, x in (("keep1", "--budget 16000 --keep-turns 1"),
