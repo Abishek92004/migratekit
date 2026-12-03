@@ -183,3 +183,22 @@ def test_resume_call_is_the_first_step_after_each_compaction(tmp_path):
     t = trace_stats([tmp_path / "trace.jsonl"])
     assert t["resume_ttft"][0] == 2.0 and t["resume_cached"] == 0.8
     assert t["overlapped_share"] == 1.0
+
+
+def test_crashed_job_counts_steps_and_tokens_from_its_trace(tmp_path):
+    from migratekit.analysis.summarize import load_jobs
+    from migratekit.tracing import LLMCallEvent, Tracer
+
+    run = tmp_path / "none_r1"
+    run.mkdir()
+    tr = Tracer(run / "trace.jsonl")
+    for t in range(3):
+        tr.emit(LLMCallEvent(run_id="r", agent_id="j1", start_ts=t, end_ts=t + 1, model="m",
+                             prompt_tokens=100, completion_tokens=5, purpose="step"))
+    (run / "jobs.csv").write_text(
+        "job_id,policy,repeat,success,steps,tokens_in,tokens_out,compactions,error,jct_s\n"
+        "j1,none,1,False,0,0,0,0,BadRequestError: too long,9.0\n"
+        "j2,none,1,False,7,700,35,0,,8.0\n", encoding="utf-8")
+    j1, j2 = load_jobs(tmp_path)["none"]
+    assert (j1["steps"], j1["tokens_in"], j1["tokens_out"]) == (3, 300, 15)
+    assert j2["steps"] == "7"

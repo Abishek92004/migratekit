@@ -55,8 +55,26 @@ def load_jobs(exp: Path) -> dict[str, list[dict]]:
     by_policy: dict[str, list[dict]] = defaultdict(list)
     for f in sorted(exp.glob("*_r*/jobs.csv")):
         with f.open(encoding="utf-8") as fh:
-            by_policy[_policy_of(f.parent)].extend(csv.DictReader(fh))
+            rows = list(csv.DictReader(fh))
+        _fill_crashed(rows, f.parent / "trace.jsonl")
+        by_policy[_policy_of(f.parent)].extend(rows)
     return by_policy
+
+
+def _fill_crashed(rows: list[dict], trace: Path) -> None:
+    """A job that ends in an exception (for example a prompt past the context limit)
+    is saved with 0 steps and 0 tokens. Count them from its trace instead."""
+    crashed = {r["job_id"]: r for r in rows if r.get("error") and float(r["steps"] or 0) == 0}
+    if not crashed or not trace.exists():
+        return
+    for r in crashed.values():
+        r["steps"] = r["tokens_in"] = r["tokens_out"] = 0
+    for e in read_events(trace):
+        r = crashed.get(e.agent_id)
+        if r is not None and e.type == "llm_call" and e.success and e.purpose == "step":
+            r["steps"] += 1
+            r["tokens_in"] += e.prompt_tokens
+            r["tokens_out"] += e.completion_tokens or 0
 
 
 def resume_calls(events: list) -> list[tuple]:
