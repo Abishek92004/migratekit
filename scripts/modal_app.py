@@ -17,7 +17,9 @@ Run a session (with --detach it keeps running if the laptop goes offline):
 Cost guards. kaggle_run stops every queue at --hours and always writes results.zip, and
 Modal stops the container 30 minutes after that at the latest. The workspace has a $30
 usage limit and a $0 spend limit, so runs stop when the free credit is used up. Results
-are written straight to the "migratekit-results" volume; if a run is cut short, fetch them:
+are written straight to the "migratekit-results" volume. Modal may preempt a container and
+restart it; the cut-short attempt is then kept as <tag>_preempted_<time>. If a run is cut
+short, fetch the results:
     modal volume get migratekit-results / results_modal/
 Model weights are cached in the "migratekit-cache" volume, so they download once. Volume
 storage is billed even after the credit runs out: delete both volumes when the paper's runs
@@ -68,6 +70,10 @@ app = modal.App("migratekit", image=image)
               volumes={"/cache": cache, "/results": results_vol})
 def run_session(preset: str, hours: float, gpu: str, tag: str) -> bytes:
     run_dir = Path("/results") / tag
+    if run_dir.exists():
+        # Modal restarts a preempted container with the same input; the cut-short attempt
+        # is kept beside the new one, which starts from scratch.
+        run_dir.rename(run_dir.with_name(f"{tag}_preempted_{time.strftime('%H%M%S')}"))
     (run_dir / "results").mkdir(parents=True)
     os.chdir("/root/migratekit")
     os.symlink(run_dir / "results", "results")    # run_load writes straight into the volume
