@@ -54,6 +54,14 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
   - Concurrency 4: only blocking finished (resume TTFT 27.94 ± 29.84 s, median 6.49 s, KV max 99.5%). ShadowCompact got 5 compactions in before the deadline (5.54 ± 1.68 s, 76% cached); too few and too early to compare.
   - Concurrency 8: only blocking ran, 7 of 8 jobs. KV 100%, 12 preemptions, prefix hit rate 33% (92% at concurrency 2), resume TTFT 218.6 ± 51.0 s, JCT about 7.9 h. Eight agents with 10K–16K-token contexts need two to three times the KV cache a T4 has; at that point every policy is queueing.
   - Jobs that crash (context limit) used to show 0 steps and 0 tokens in the tables; the summary now counts them from the trace.
+- **What s5 (3–4 Dec, Modal, two T4s, 39,424 KV tokens each) found:** see results_modal/s5. The session ended after about 4.2 h without results.zip and without a deadline message, most likely a preemption whose restart failed on the old launcher; the result files on the volume were fetched one by one (the agents' work folders were not).
+  - E3 at concurrency 4, complete: resume TTFT blocking 25.66 ± 18.42 s (10 compactions, median 11.58 s, 35% cached), shadow without warm-up 12.52 ± 3.57 s (18, median 11.12 s), ShadowCompact 4.61 ± 0.88 s (27, median 4.86 s, 82% cached, 26 of 27 overlapped a test run). The ShadowCompact and blocking intervals do not overlap. TTFT p99 over all steps: 160.65 s blocking, 21.17 s ShadowCompact. Blocking reached 100% KV with 4 preemptions; the other two policies peaked at 93–94% with none. One job succeeded (shadow without warm-up), the first success on a T4.
+  - E5 budget 8K: resume TTFT blocking 9.26 ± 1.46 s (31 compactions), ShadowCompact 2.90 ± 0.69 s (48, all overlapped, 88% cached).
+  - E5 budget 24K: blocking finished (3 compactions, 114.43 s mean, 13.22 s median; three 24K contexts overfill the 39K cache, KV 100%). ShadowCompact was cut off after 1 of 3 jobs; incomplete.
+- **What the A10G + 14B success set (3–4 Dec, Modal, `a10g_e2b`, 1 group, 200 steps) found:** see results_modal/a10g_e2b.
+  - The first successful migrations: 1 of 3 jobs under every policy (4 of 12). The successes took 151–185 steps with compaction and 46 without it; the other compacting jobs hit 200 steps. Two of three no-compaction jobs hit the 32K limit.
+  - Resume TTFT: blocking 1.32 ± 0.20 s (24 compactions, 42% cached), shadow without warm-up 1.11 ± 0.21 s (39), ShadowCompact 0.53 ± 0.08 s (43, all overlapped, 83% cached, 145,434 warm-up prompt tokens). The intervals do not overlap.
+- **Modal spend by 5 Dec:** about $14 of the $30 limit (`modal billing report --start 2026-12-01`).
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.
