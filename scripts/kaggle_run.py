@@ -121,6 +121,19 @@ PRESETS: dict[str, list[list[str]]] = {
                                        f"--budget 16000 --max-steps 200 "
                                        f"--max-total-tokens 3000000 {WAIT}")),
     ],
+    # A10G under KV pressure, about 2-2.5 h: E3's strongest setting on a second GPU and model.
+    # The A10G holds 52,736 KV tokens, so 4 agents fill it as 2 fill a T4, and 6 overfill it.
+    "a10g_e3": [
+        lane(*[experiment(f"e3_14b_c{c}", f"--groups 1 --jobs {c} --concurrency {c} "
+                                          f"--policies blocking,shadow,shadow_nowarm {STD} {WAIT}")
+               for c in (4, 6)]),
+    ],
+    # Three more task-success jobs per policy, the same settings as a10g_e2b. About 3 h.
+    "a10g_e2c": [
+        lane(experiment("success_14b_set2", f"--groups 1 --jobs 3 --concurrency 1 {ALL} "
+                                            f"--budget 16000 --max-steps 200 "
+                                            f"--max-total-tokens 3000000 {WAIT}")),
+    ],
     # S5 (Modal, about 4-4.5 h): E3 at concurrency 4, cut off in s3, rerun whole on one
     # platform without "none" (it fails at the context limit already at concurrency 2) |
     # E5's budget sweep.
@@ -145,7 +158,7 @@ PRESETS: dict[str, list[list[str]]] = {
 
 
 # Sessions that run on one A10G with the 14B model; every other preset runs on two T4s.
-A10G = {"a10g_check", "a10g_gate1", "a10g_e2", "a10g_e2b"}
+A10G = {"a10g_check", "a10g_gate1", "a10g_e2", "a10g_e2b", "a10g_e2c", "a10g_e3"}
 
 
 def setup(preset: str) -> tuple[str, str, int | None]:
