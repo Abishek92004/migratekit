@@ -61,7 +61,12 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
 - **What the A10G + 14B success set (3–4 Dec, Modal, `a10g_e2b`, 1 group, 200 steps) found:** see results_modal/a10g_e2b.
   - The first successful migrations: 1 of 3 jobs under every policy (4 of 12). The successes took 151–185 steps with compaction and 46 without it; the other compacting jobs hit 200 steps. Two of three no-compaction jobs hit the 32K limit.
   - Resume TTFT: blocking 1.32 ± 0.20 s (24 compactions, 42% cached), shadow without warm-up 1.11 ± 0.21 s (39), ShadowCompact 0.53 ± 0.08 s (43, all overlapped, 83% cached, 145,434 warm-up prompt tokens). The intervals do not overlap.
-- **Modal spend by 5 Dec:** about $14 of the $30 limit (`modal billing report --start 2026-12-01`).
+- **What the A10G concurrency run (5 Dec, `a10g_e3`, 52,736 KV tokens) found:** see results_modal/a10g_e3.
+  - Concurrency 4: resume TTFT blocking 1.74 ± 0.27 s (16 compactions), shadow without warm-up 2.22 ± 0.46 s (24), ShadowCompact 0.74 ± 0.28 s (23, 84% cached). Intervals do not overlap.
+  - Concurrency 6: resume TTFT blocking 3.82 ± 2.39 s (17), without warm-up 2.84 ± 0.59 s (31), ShadowCompact 1.08 ± 0.23 s (37, 85% cached); TTFT p99 23.49 / 4.65 / 3.12 s; TTFT summed per job 263 ± 58 / 92 ± 7 / 87 ± 8 s; JCT 1,081 ± 227 / 643 ± 91 / 718 ± 137 s. Blocking reached 99.8% KV. ShadowCompact's JCT is 34% below blocking with intervals that do not overlap; shadow without warm-up is as fast, so the JCT gain comes from compacting earlier (smaller contexts, 0.70 M vs 0.92 M prompt tokens per job), the resume gain from the warm-up.
+- **What the second A10G success set (5 Dec, `a10g_e2c`) found:** see results_modal/a10g_e2c. Cut by its 3 h deadline: blocking 1/3, ShadowCompact 0/3, without warm-up 0/2, no compaction not run. Pooled with `a10g_e2b`: blocking 2/6, ShadowCompact 1/6, without warm-up 1/5, no compaction 1/3 (two of three hit the 32K limit). Too few successes to tell the policies apart. Resume TTFT repeats set 1: 1.33 / 1.18 / 0.54 s.
+- The summaries now include the TTFT summed over each job (step calls only).
+- **Modal spend by 5 Dec evening:** about $20.80 of the $30 limit (`modal billing report --start 2026-12-01`).
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.

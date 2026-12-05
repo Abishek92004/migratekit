@@ -183,6 +183,7 @@ def test_resume_call_is_the_first_step_after_each_compaction(tmp_path):
     t = trace_stats([tmp_path / "trace.jsonl"])
     assert t["resume_ttft"][0] == 2.0 and t["resume_cached"] == 0.8
     assert t["overlapped_share"] == 1.0
+    assert t["ttft_per_job"][0] == (6.0 + 9.0) / 2   # a: 1 + 2 + 3; b: 9; warm-ups excluded
 
 
 def test_crashed_job_counts_steps_and_tokens_from_its_trace(tmp_path):

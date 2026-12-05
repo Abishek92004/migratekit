@@ -98,6 +98,7 @@ def trace_stats(paths: list[Path]) -> dict:
     comp_bg, comp_stall, comp_before, comp_after, warm_tokens = [], [], [], [], 0
     n_comp = n_overlapped = 0
     resume_ttft, resume_cached, resume_prompt = [], 0, 0
+    job_ttft: dict[str, float] = defaultdict(float)   # time to first token summed over a job
     for p in paths:
         events = list(read_events(p))
         for c, call in resume_calls(events):
@@ -118,6 +119,7 @@ def trace_stats(paths: list[Path]) -> dict:
                 shared += e.shared_prefix_tokens or 0
                 if e.ttft_s is not None:
                     ttft.append(e.ttft_s)
+                    job_ttft[f"{p}/{e.agent_id}"] += e.ttft_s
                 if e.cached_tokens is not None:
                     cached += e.cached_tokens
                     cached_prompt += e.prompt_tokens
@@ -146,6 +148,7 @@ def trace_stats(paths: list[Path]) -> dict:
         "resume_ttft": mean_ci(resume_ttft),
         "resume_ttft_p50": percentile(resume_ttft, 0.5),
         "resume_cached": resume_cached / resume_prompt if resume_prompt else math.nan,
+        "ttft_per_job": mean_ci(list(job_ttft.values())),
     }
 
 
@@ -200,15 +203,16 @@ def summarize_experiment(exp: str | Path) -> str:
             f"| {fmt(t['tokens_before'], digits=0)} → {fmt(t['tokens_after'], digits=0)} |")
 
     lines += ["", "| policy | compactions | overlapped a tool call | resume TTFT s (mean ± 95% CI) "
-              "| resume TTFT p50 s | resume cached | warm-up prompt tokens |",
-              "|---|---|---|---|---|---|---|"]
+              "| resume TTFT p50 s | resume cached | warm-up prompt tokens | TTFT summed per job s |",
+              "|---|---|---|---|---|---|---|---|"]
     for policy in jobs:
         folders = sorted(exp.glob(f"{policy}_r*"))
         t = trace_stats([f / "trace.jsonl" for f in folders if (f / "trace.jsonl").exists()])
         lines.append(
             f"| {policy} | {t['compactions']} | {fmt(100 * t['overlapped_share'])}% "
             f"| {fmt(*t['resume_ttft'], digits=2)} | {fmt(t['resume_ttft_p50'], digits=2)} "
-            f"| {fmt(100 * t['resume_cached'])}% | {t['warmup_tokens']} |")
+            f"| {fmt(100 * t['resume_cached'])}% | {t['warmup_tokens']} "
+            f"| {fmt(*t['ttft_per_job'], digits=0)} |")
 
     servers = {p: sorted(exp.glob(f"{p}_r*/server.jsonl")) for p in jobs}
     if any(servers.values()):
