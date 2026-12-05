@@ -67,6 +67,7 @@ modal run scripts/modal_app.py --preset gate1 --gpu A10G --max-hours 0.5
 - **What the second A10G success set (5 Dec, `a10g_e2c`) found:** see results_modal/a10g_e2c. Cut by its 3 h deadline: blocking 1/3, ShadowCompact 0/3, without warm-up 0/2, no compaction not run. Pooled with `a10g_e2b`: blocking 2/6, ShadowCompact 1/6, without warm-up 1/5, no compaction 1/3 (two of three hit the 32K limit). Too few successes to tell the policies apart. Resume TTFT repeats set 1: 1.33 / 1.18 / 0.54 s.
 - The summaries now include the TTFT summed over each job (step calls only).
 - **Modal spend by 5 Dec evening:** about $20.80 of the $30 limit (`modal billing report --start 2026-12-01`).
+- **Modal closed on 5 Dec:** no more runs. Both volumes (migratekit-cache, migratekit-results) were deleted after the results were backed up as migratekit_results_backup_20261205.zip (3,064 files) on C: and on D: outside the repo. results_kaggle/ and results_modal/ in the repo are now the only working copy; nothing is left on Modal to fetch.
 - `--max-hours` is a hard limit, so a bug can't drain the credit.
 - Each run downloads `results_modal/<preset>_<gpu>_<time>.zip`.
 - If a run is cut short, whatever it finished is still on the volume. Fetch it with `modal volume get migratekit-results / results_modal/`.
