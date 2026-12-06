@@ -6,8 +6,8 @@
 %   migratekit/harness/openai_compat.py (temperature 0.7), summarize.py (t-based 95% CI; resume TTFT =
 %   first step call after each compaction; tokens in include warm-up calls, loop.py _extra_in).
 % Runs: Table 3 = results_kaggle/s2/e2 (T4) and results_modal/a10g_e2/e2_14b (A10G); success sets =
-%   results_modal/a10g_e2b/success_14b and a10g_e2c/success_14b_set2. Table 4 = results_kaggle/s2/wait_*.
-%   Table 5 = results_kaggle/s3/e3_c2, results_modal/s5/e3m_c4, results_modal/a10g_e3/e3_14b_c{4,6};
+%   results_modal/a10g_e2b/success_14b and a10g_e2c/success_14b_set2. Wait sweep = results_kaggle/s2/wait_*.
+%   Figures: scripts/make_figures.py. Table 5 = results_kaggle/s3/e3_c2, results_modal/s5/e3m_c4, results_modal/a10g_e3/e3_14b_c{4,6};
 %   overload = results_kaggle/s3/e3_c8. Budget = results_modal/s5/e5_b8k, e5_b24k.
 \section{Evaluation}
 \label{sec:eval}
@@ -48,7 +48,16 @@ The agents sample at temperature 0.7, so two jobs on the same repository take di
 \subsection{Single agent}
 \label{sec:eval-single}
 
-Table~\ref{tab:single} shows one agent per server, three jobs per policy, on the two-group repository.
+Table~\ref{tab:single} shows one agent per server, three jobs per policy, on the two-group repository. Fig.~\ref{fig:resume} gives the resume TTFT of these and the later experiments side by side.
+
+\begin{figure*}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_resume) from the traces of the runs in Tables 3 and 5
+% and results_modal/a10g_e2b/success_14b.
+\includegraphics[width=\textwidth]{figures/resume.pdf}
+\caption{Resume TTFT, the time to first token of the first step call after each compaction, with 95\% confidence intervals. ``1 agent, 200 steps'' is the first A10G success set. \sys{} has the lowest mean resume TTFT in every setting; without the warm-up request it is never clearly faster than blocking compaction.}
+\label{fig:resume}
+\end{figure*}
 
 \begin{table*}[t]
 \centering
@@ -80,7 +89,16 @@ The A10G prefills faster, and all resume calls are shorter, but the order is the
 JCT intervals overlap for every pair of policies on both GPUs. A single agent compacts only three to four times per job, so the time \sys{} saves at resume calls is small next to JCT: on the T4, 3.7 compactions per job times 5.7\,s saved per resume call is about 21\,s, or 1.6\% of the mean \sys{} JCT of 1,303\,s. Differences in the number of steps per job are much larger than that. The mean step count ranged from 64.7 to 99.0 across policies on the T4, with wide intervals. The TTFT summed per job (519 against 231\,s on the T4) points the same way as the resume TTFT, but its intervals also overlap.
 
 \paragraph{Compaction frequency.}
-\sys{} compacts earlier and therefore more often. Its compactions started at 10,983 tokens on average on the T4, against 16,493 for blocking compaction (10,480 against 16,435 on the A10G), and in the A10G success sets it compacted 43 and 40 times against 24 and 18 for blocking compaction. Smaller contexts make each step's prefill shorter: on the A10G, where every compacting job ran its full 100 steps, \sys{} jobs sent 0.61M prompt tokens on average against 0.90M with blocking compaction, warm-up requests included.
+\sys{} compacts earlier and therefore more often (Fig.~\ref{fig:context}). Its compactions started at 10,983 tokens on average on the T4, against 16,493 for blocking compaction (10,480 against 16,435 on the A10G), and in the A10G success sets it compacted 43 and 40 times against 24 and 18 for blocking compaction. Smaller contexts make each step's prefill shorter: on the A10G, where every compacting job ran its full 100 steps, \sys{} jobs sent 0.61M prompt tokens on average against 0.90M with blocking compaction, warm-up requests included.
+
+\begin{figure}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_context): for each policy, the job of results_kaggle/s2/e2
+% with the most compactions.
+\includegraphics[width=\columnwidth]{figures/context.pdf}
+\caption{Prompt size at each step of one single-agent job on the T4 per policy, the job with the most compactions. Blocking compaction lets the prompt reach the 16K-token budget; \sys{} compacts during a test run once the prompt passes 60\% of the budget, so its prompt stays below about 11K tokens.}
+\label{fig:context}
+\end{figure}
 
 \paragraph{Task success.}
 No job in Table~\ref{tab:single} succeeded: within 100 steps the agents migrated part of the repository and ran out of steps while still editing. To measure success we ran two more sets on the A10G, each with three jobs per policy on the one-group repository and a limit of 200 steps. The second set reached its time limit before the jobs without compaction ran and before one job without warm-up finished. Pooled over both sets, blocking compaction succeeded in 2 of 6 jobs, \sys{} in 1 of 6, \sys{} without warm-up in 1 of 5 and no compaction in 1 of 3; two of the three jobs without compaction failed at the 32K-token context limit. With so few successes these counts cannot separate the policies in either direction, and we make no claim about the effect of \sys{} on task success.
@@ -88,25 +106,15 @@ No job in Table~\ref{tab:single} succeeded: within 100 steps the agents migrated
 \subsection{Tool-wait length}
 \label{sec:eval-wait}
 
-This experiment runs three agents at once on the one-group repository with blocking compaction and \sys{}, and sets the extra wait after each test run to 0, 5, 15 and 30\,s. Including the 1.4\,s test suite, a test run therefore takes between 1.4 and 31.4\,s. It ran on the T4 server with 44,032 tokens of KV cache (\S\ref{sec:eval-setup}). Table~\ref{tab:wait} gives the results.
+This experiment runs three agents at once on the one-group repository with blocking compaction and \sys{}, and sets the extra wait after each test run to 0, 5, 15 and 30\,s. Including the 1.4\,s test suite, a test run therefore takes between 1.4 and 31.4\,s. It ran on the T4 server with 44,032 tokens of KV cache (\S\ref{sec:eval-setup}). Fig.~\ref{fig:wait} shows the resume TTFT.
 
-\begin{table}[t]
+\begin{figure}[t]
 \centering
-\caption{Resume TTFT as the extra wait after each test run changes (T4, three agents). Overl.: \sys{} compactions that overlapped a test run. Stall: \sys{} agents' wait for unfinished background work, per compaction. \sys{} needs a wait of a few seconds to help.}
-\label{tab:wait}
-\small
-\begin{tabular}{rrrrr}
-\toprule
-Wait & Overl. & \multicolumn{2}{c}{Resume TTFT (s)} & Stall \\
-(s) & & Blocking & \sys & (s) \\
-\midrule
-0 & 1/8 & 11.04 $\pm$ 5.05 & 10.52 $\pm$ 7.39 & 0.75 \\
-5 & 12/14 & 11.22 $\pm$ 3.20 & 5.23 $\pm$ 2.39 & 0.96 \\
-15 & 10/10 & 8.48 $\pm$ 3.20 & 5.62 $\pm$ 2.30 & 0.00 \\
-30 & 8/12 & 8.05 $\pm$ 3.04 & 7.65 $\pm$ 3.49 & 0.00 \\
-\bottomrule
-\end{tabular}
-\end{table}
+% Drawn by scripts/make_figures.py (fig_wait) from results_kaggle/s2/wait_*.
+\includegraphics[width=\columnwidth]{figures/wait.pdf}
+\caption{Resume TTFT as the extra wait after each test run changes (T4, three agents), with 95\% confidence intervals; the points are offset sideways for readability. With no extra wait \sys{} falls back to blocking compaction; with 5\,s it halves the resume TTFT, and longer waits add no further gain.}
+\label{fig:wait}
+\end{figure}
 
 With no extra wait, a test run is shorter than the predicted duration of 2\,s that \sys{} requires before it starts background work (Section~\ref{sec:design}). Only one of eight compactions overlapped a test run; the other seven fell back to blocking compaction at the budget, and the resume TTFT matched that of blocking compaction (10.52 against 11.04\,s). Without a wait to hide the work in, \sys{} reduces to blocking compaction, as designed. Its p99 TTFT over all steps was higher in this run (31.71 against 20.12\,s); with three jobs per policy we cannot tell whether this difference is more than noise.
 
@@ -146,10 +154,27 @@ A10G, 6 agents & Blocking & 3.82 $\pm$ 2.39 & 23.49 & 263 $\pm$ 58 & 1081 $\pm$ 
 \end{table*}
 
 \paragraph{Resume calls.}
-The resume stall of blocking compaction grows as agents are added. Its resume TTFT rose from 7.09\,s with two agents to 25.66\,s with four on the T4, and from 1.74\,s to 3.82\,s between four and six agents on the A10G. With four T4 agents the blocking runs filled the KV cache and vLLM preempted requests four times. \sys{} kept the resume TTFT at 4.61\,s with four T4 agents, 5.6$\times$ lower than blocking compaction, and at 1.08\,s with six A10G agents, 3.5$\times$ lower; in both settings the intervals do not overlap, and 82\% and 85\% of the resume prompt was cached. With four A10G agents the reduction was 2.4$\times$ (0.74 against 1.74\,s), also with separate intervals. With two T4 agents the intervals overlap (5.44 against 7.09\,s). Without the warm-up request the resume TTFT was never clearly lower than with blocking compaction; its mean was higher with two T4 agents and with four A10G agents.
+The resume stall of blocking compaction grows as agents are added. Its resume TTFT rose from 7.09\,s with two agents to 25.66\,s with four on the T4, and from 1.74\,s to 3.82\,s between four and six agents on the A10G. With four T4 agents the blocking runs filled the KV cache and vLLM preempted requests four times. Fig.~\ref{fig:kv} shows the same effect with six A10G agents: under blocking compaction KV usage repeatedly approached 100\%, and the six jobs took 25 minutes in total, against 13 without the warm-up request and 15 with \sys{}.
+
+\begin{figure}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_kv) from results_modal/a10g_e3/e3_14b_c6/*/server.jsonl.
+\includegraphics[width=\columnwidth]{figures/kv.pdf}
+\caption{KV-cache usage of the A10G server with six agents, per policy (2\,s moving average of 0.5\,s samples). Under blocking compaction usage repeatedly approaches 100\%, and the six jobs finish last.}
+\label{fig:kv}
+\end{figure} \sys{} kept the resume TTFT at 4.61\,s with four T4 agents, 5.6$\times$ lower than blocking compaction, and at 1.08\,s with six A10G agents, 3.5$\times$ lower; in both settings the intervals do not overlap, and 82\% and 85\% of the resume prompt was cached. With four A10G agents the reduction was 2.4$\times$ (0.74 against 1.74\,s), also with separate intervals. With two T4 agents the intervals overlap (5.44 against 7.09\,s). Without the warm-up request the resume TTFT was never clearly lower than with blocking compaction; its mean was higher with two T4 agents and with four A10G agents.
 
 \paragraph{Tail latency.}
-Resume stalls dominate the tail of all step calls once the cache is full. With four T4 agents the p99 TTFT was 160.65\,s with blocking compaction and 21.17\,s with \sys{}, 7.6$\times$ lower; with six A10G agents it was 23.49 against 3.12\,s, 7.5$\times$ lower. The TTFT summed per job fell from 1,089 to 519\,s with four T4 agents and from 263 to 87\,s with six A10G agents. \sys{} without warm-up lowered the summed TTFT about as much (488 and 92\,s). This part of the gain therefore comes from compacting earlier, which keeps contexts and KV usage smaller and leaves fewer requests queued, rather than from the warm-up request.
+Resume stalls dominate the tail of all step calls once the cache is full (Fig.~\ref{fig:ccdf}). With four T4 agents the p99 TTFT was 160.65\,s with blocking compaction and 21.17\,s with \sys{}, 7.6$\times$ lower; with six A10G agents it was 23.49 against 3.12\,s, 7.5$\times$ lower. The TTFT summed per job fell from 1,089 to 519\,s with four T4 agents and from 263 to 87\,s with six A10G agents. \sys{} without warm-up lowered the summed TTFT about as much (488 and 92\,s). This part of the gain therefore comes from compacting earlier, which keeps contexts and KV usage smaller and leaves fewer requests queued, rather than from the warm-up request.
+
+\begin{figure*}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_ttft_ccdf) from results_modal/s5/e3m_c4 and
+% results_modal/a10g_e3/e3_14b_c6.
+\includegraphics[width=\textwidth]{figures/ttft_ccdf.pdf}
+\caption{Share of step calls whose TTFT exceeds a given value, under memory pressure (log scales). The grey line marks the 99th percentile. Most calls are equally fast under all policies; blocking compaction adds a long tail of slow calls, which \sys{} largely removes.}
+\label{fig:ccdf}
+\end{figure*}
 
 \paragraph{Job completion time.}
 With six agents on the A10G, \sys{} jobs finished in 718 $\pm$ 137\,s against 1,081 $\pm$ 227\,s with blocking compaction, 33.6\% less; the two intervals just meet (854 and 853\,s). Jobs without the warm-up request finished in 643 $\pm$ 91\,s, clearly faster than with blocking compaction, so this gain comes from compacting earlier: \sys{} jobs sent 0.70M prompt tokens on average against 0.92M with blocking compaction over a similar number of steps (95.5 against 99.7). In the other three settings the JCT intervals overlap.

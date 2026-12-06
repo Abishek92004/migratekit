@@ -31,7 +31,17 @@
 \section{Implementation}
 \label{sec:impl}
 
-We implemented \sys{} in Python as part of an agent harness that runs as an ordinary client of the serving engine. The harness talks to vLLM only through its OpenAI-compatible chat API and its Prometheus metrics endpoint, so \sys{} needed no change to vLLM. Table~\ref{tab:loc} lists the main components and their size. The compaction policies, the note builder and the duration predictor take 200 lines; the shadow path of the agent loop (starting the background thread, joining it, swapping in the compacted history and recording the stall) adds about 70 lines to the loop.
+We implemented \sys{} in Python as part of an agent harness that runs as an ordinary client of the serving engine. The harness talks to vLLM only through its OpenAI-compatible chat API and its Prometheus metrics endpoint, so \sys{} needed no change to vLLM. Fig.~\ref{fig:overview} shows the components and the traffic between them, and Table~\ref{tab:loc} lists their size.
+
+\begin{figure}[t]
+\centering
+% Drawn by scripts/make_fig_overview.py.
+\includegraphics[width=\columnwidth]{figures/overview.pdf}
+\caption{Components of \sys{} and the unmodified vLLM server. The agent loop sends its step calls through the chat API and runs tools. During a tool wait the policy starts a background thread that compacts the history and sends the warm-up request, which fills the prefix cache. A poller reads KV-cache usage from the server's metrics endpoint for the pressure trigger.}
+\label{fig:overview}
+\end{figure}
+
+ The compaction policies, the note builder and the duration predictor take 200 lines; the shadow path of the agent loop (starting the background thread, joining it, swapping in the compacted history and recording the stall) adds about 70 lines to the loop.
 
 \begin{table}[t]
 \centering
