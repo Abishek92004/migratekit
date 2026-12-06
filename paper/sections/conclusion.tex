@@ -1,4 +1,7 @@
+% Conclusion. Numbers from Section 5 (evaluation.tex): resume TTFT reductions where the 95% intervals
+% separate are 3.7x (T4, one agent), 2.5x (A10G success sets), 3.2x (budget 8K), 2.4x (A10G, 4 agents),
+% 3.5x (A10G, 6 agents) and 5.6x (T4, 4 agents).
 \section{Conclusion}
 \label{sec:conclusion}
 
-\TODO{one paragraph, written last: what \sys{} does, the two or three numbers that matter, and one sentence on what follows}
+When an agent compacts its context, the next model call no longer matches the cached prefix, and blocking compaction makes the agent wait while the server prefills the compacted prompt. \sys{} compacts during tool waits instead and sends a one-token warm-up request, so the compacted prefix is already cached when the agent resumes. It runs as a client of an unmodified vLLM server. On NVIDIA T4 and A10G GPUs with Qwen3-8B and Qwen3-14B, \sys{} lowered the resume TTFT relative to blocking compaction by 2.4$\times$ to 5.6$\times$ in every setting where the confidence intervals separate. Under memory pressure it also lowered the p99 TTFT over all steps by 7.6$\times$ with four agents on a T4 and by 7.5$\times$ with six on an A10G. The warm-up request accounts for the resume gain. Compacting early accounts for a 33.6\% shorter JCT with six agents on the A10G, a gain that \sys{} without warm-up also shows; with one agent per server JCT did not change. Two questions follow from these limits: how well tool waits can be predicted for real tools, and how a server shared by many agents should schedule their compactions and warm-ups together.

@@ -1,10 +1,15 @@
+% Limitations. Numbers from Section 5 (evaluation.tex); sources listed in its header comment.
 \section{Limitations}
 \label{sec:limitations}
 
-\TODO{emulated test latency: our generated suites run in about 1.5\,s, so test runs are extended by a fixed delay; the wait sweep (\S\ref{sec:eval-wait}) shows the effect of that choice, including no delay}
+\paragraph{Emulated tool waits.}
+Our generated test suites run in about 1.4\,s, so most experiments add a fixed 10\,s delay after each test run. Real tool waits vary more and are harder to predict, and we did not measure how accurate the duration predictor is on real tools. The wait sweep (\S\ref{sec:eval-wait}) bounds the effect of this choice: with no delay \sys{} rarely found a wait long enough and fell back to blocking compaction, with a 5\,s delay it already halved the resume TTFT, and longer delays added no further gain. When a prediction is too short, \sys{} compacts at the budget like blocking compaction; when it is too long, the agent waits for the rest of the background work, which in our runs was at most 0.96\,s per compaction.
 
-\TODO{hardware and models: one GPU type and 8B to 14B models; prefill is faster on larger GPUs, which shortens the waits needed to hide it (Observation 3)}
+\paragraph{Hardware, models and serving engine.}
+We used two GPU types (NVIDIA T4 and A10G), two 4-bit models (Qwen3-8B and Qwen3-14B), a 32K-token context and one serving engine, vLLM~0.34.0 with prefix caching. The absolute stall depends on all of them. On the A10G a single agent's resume call after blocking compaction took 0.91\,s, against 7.78\,s on the T4, so a faster GPU leaves less to hide. Larger models, longer contexts and larger budgets make the compacted prompt and its prefill longer, which should make the stall larger, but we did not test them. \sys{} also relies on the engine keeping the warmed prefix until the resume call; an engine without prefix caching, or one that evicts the prefix during the wait, gains nothing from the warm-up request.
 
-\TODO{workload: generated Pydantic migration repositories rather than real projects; tests decide success, so the workload is objective but narrow}
+\paragraph{Workload and sample size.}
+All jobs migrate generated Pydantic repositories. Tests decide success, which makes the workload objective, but it is one task type with one tool that waits. Each configuration ran three to six jobs, so many intervals are wide and several comparisons remain open. Task success is the most important of these. The 8B and 14B agents completed the migration in only five of the 20 jobs that allowed 200 steps and in three of more than 120 jobs limited to 100 steps, so we cannot rule out that compacting earlier and two to three times as often makes agents fail more often. A study of task success needs stronger models or easier tasks and many more jobs.
 
-\TODO{rule-based notes by default; LLM-written notes add summarization time, which \sys{} also moves into tool waits (ablation)}
+\paragraph{Scope of the design.}
+We evaluated only rule-based notes. Notes written by the model would take seconds to generate; \sys{} would move that time into the tool wait as well, but we did not run this configuration. The gain in JCT appeared only under memory pressure, with six agents on the A10G, and it came from compacting early rather than from the warm-up request; with one agent per server JCT did not change. When the server is overloaded, as with eight agents on a T4, every request queues and no compaction policy we tested helps; that case needs admission control or more memory.
