@@ -4,9 +4,9 @@ compaction and under ShadowCompact.
     python -m scripts.make_fig_timeline        (needs matplotlib: pip install matplotlib)
 Writes paper/figures/timeline.pdf, and a PNG preview with --png <path>.
 
-The bars are drawn to scale. The durations below are means from the 1 Dec Kaggle pilot
-(results_kaggle/run3, T4, budget 16,000, summarize.py); redraw with the E2 means once
-they exist, and keep the caption in paper/sections/design.tex in step with them.
+The bars are drawn to scale. The durations below are means from the single-agent experiment
+on the T4 (results_kaggle/s2/e2/summary.md, budget 16,000); keep the caption in
+paper/sections/design.tex in step with them.
 """
 import argparse
 from pathlib import Path
@@ -17,12 +17,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
-TOOL_S = 11.4            # a test run: about 1.5 s of tests plus the 10 s emulated wait
+TOOL_S = 11.4            # a test run: about 1.4 s of tests plus the 10 s emulated wait
 COMPACT_S = 0.25         # rule-based compaction takes under 1 ms: drawn as a sliver over
                          # the start of the next bar, so it adds no time to either row
-WARMUP_S = 7.0           # background work (compaction + warm-up) took 6.6-7.3 s
-RESUME_BLOCKING_S = 8.90  # resume TTFT after a blocking compaction (mean of 4)
-RESUME_SHADOW_S = 5.30    # resume TTFT after a ShadowCompact compaction (mean of 3)
+WARMUP_S = 7.06          # background work (compaction + warm-up), mean per compaction
+RESUME_BLOCKING_S = 7.78  # resume TTFT after a blocking compaction (mean of 9)
+RESUME_SHADOW_S = 2.09    # resume TTFT after a ShadowCompact compaction (mean of 11)
 
 GREY, DARK = "#d9d9d9", "#252525"
 ORANGE, BLUE, LIGHT_BLUE = "#fdbf86", "#9ecae1", "#deebf7"
@@ -62,8 +62,11 @@ def main() -> None:
     # ShadowCompact: compaction and warm-up run in a background thread during the tool call.
     bar(ax, 0, TOOL_S, y_shadow, h, GREY, "run_tests (tool wait)")
     end_shadow = TOOL_S + RESUME_SHADOW_S
-    bar(ax, TOOL_S, RESUME_SHADOW_S, y_shadow, h, BLUE, "resume: prefill\nnew tokens", fs=6)
+    # The resume bar is too short to hold its label, so the label sits to its right.
+    bar(ax, TOOL_S, RESUME_SHADOW_S, y_shadow, h, BLUE)
     first_token(ax, end_shadow, y_shadow, h)
+    ax.text(end_shadow + 0.3, y_shadow, "resume: prefill\nnew tokens", ha="left", va="center",
+            fontsize=6)
     bar(ax, 0, WARMUP_S, y_bg, h_bg, LIGHT_BLUE, "warm-up request", fs=6)
     bar(ax, 0, COMPACT_S, y_bg, h_bg, DARK)
 

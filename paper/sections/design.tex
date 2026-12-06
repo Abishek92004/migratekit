@@ -16,10 +16,10 @@
 
 \begin{figure}[t]
 \centering
-% Drawn by scripts/make_fig_timeline.py from the run3 pilot means; redraw with the E2 means
-% once they exist and update the numbers in the caption to match.
+% Drawn by scripts/make_fig_timeline.py from the single-agent T4 means (results_kaggle/s2/e2);
+% keep the numbers in the caption in step with the script.
 \includegraphics[width=\columnwidth]{figures/timeline.pdf}
-\caption{One agent step that triggers a compaction, drawn to scale with mean durations from our pilot runs on a T4 (three or four compactions per policy). Under blocking compaction the agent compacts after the test run returns (black bar), and the resume call prefills the whole compacted context; its first token arrives 8.9\,s after the tool returns. \sys{} compacts and sends the warm-up request in a background thread while the tests run. Its resume call prefills only the new tokens, mostly the test output, and its first token arrives after 5.3\,s.}
+\caption{One agent step that triggers a compaction, drawn to scale with mean durations from the single-agent experiment on a T4 (\S\ref{sec:eval-single}; 9 blocking and 11 \sys{} compactions). Under blocking compaction the agent compacts after the test run returns (black bar), and the resume call prefills the whole compacted context; its first token arrives 7.8\,s after the tool returns. \sys{} compacts and sends the warm-up request in a background thread while the tests run. Its resume call prefills only the new tokens, mostly the test output, and its first token arrives after 2.1\,s.}
 \label{fig:timeline}
 \end{figure}
 

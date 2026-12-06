@@ -13,7 +13,7 @@ InferCept~\cite{abhyankar2024infercept} decides per paused request whether to di
 PASTE~\cite{paste2026} finds that tools account for 45--57\% of end-to-end latency and speculatively runs predicted tool calls alongside model inference, reducing task completion time by 43.5\%. \sys{} uses the same idle period for a different job: preparing the next prompt rather than the next tool result.
 
 \paragraph{Prefix reuse in serving engines.}
-vLLM~\cite{kwon2023vllm} and SGLang~\cite{zheng2024sglang} reuse KV blocks across requests that share a prefix. Prompt Cache~\cite{gim2024promptcache} reuses attention states for prompt modules that recur across requests. \TODO{one sentence on LMCache / Mooncake KV storage tiers if space allows} \sys{} relies on exact prefix reuse only, which is why it keeps the compacted prompt append-only.
+vLLM~\cite{kwon2023vllm} and SGLang~\cite{zheng2024sglang} reuse KV blocks across requests that share a prefix. Prompt Cache~\cite{gim2024promptcache} reuses attention states for prompt modules that recur across requests. \sys{} relies on exact prefix reuse only, which is why it keeps the compacted prompt append-only.
 
 \paragraph{KV-cache compression.}
-\TODO{CommitKV and AgentKV compress or drop KV entries; lossy and orthogonal to \sys; one or two sentences}
+CommitKV~\cite{huang2026commitkv} and AgentKV~\cite{liu2026agentkv} shrink an agent's KV cache by dropping entries. CommitKV decides which pages to retire by comparing their influence before a tool call and after its result returns; AgentKV scores cached keys against queries from the agent's think, act and tool phases. Both are lossy and change what the model attends to. \sys{} keeps every KV entry of the prompt it sends and changes only when the prompt is shortened and when it is prefilled, so the two approaches can be combined.
