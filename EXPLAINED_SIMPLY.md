@@ -163,7 +163,7 @@ You can see why in the logs: on the T4 with 1 agent, the resume call found **89%
 
 ### Job time: improved only under heavy load
 - **Most settings:** job time was about the same for all policies. A job runs for many minutes, so a few seconds saved per compaction hardly moves the total.
-- **A10G, 6 agents:** ShadowCompact finished jobs **34% faster** than blocking (718 s vs 1,081 s), and the ranges don't overlap.
+- **A10G, 6 agents:** ShadowCompact finished jobs **34% faster** than blocking (718 s vs 1,081 s). The two ranges just touch (854 s and 853 s), so on its own this is borderline; the no-warm-up variant (643 s) is clearly faster than blocking.
 - **Why there:** compacting early keeps every conversation smaller, which leaves the crowded GPU more room. The no-warm-up variant was just as fast (643 s), so this gain comes from **compacting early**, not from the warm-up.
 
 So the two parts do two different jobs:

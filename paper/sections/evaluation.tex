@@ -1,29 +1,33 @@
-% Evaluation. Results subsections stay TODO until the Kaggle sessions (docs/KAGGLE_PLAN.md) have run.
-% Numbers only from results_kaggle/ via scripts/summarize_results.py (migratekit/analysis/summarize.py).
-% Setup sources: scripts/kaggle_run.py (PRESETS, SERVE), scripts/run_load.py (policies run in sequence
-%   on one server; repo generated once per experiment, seed 0), migratekit/workloads/longrepo.py,
+% Evaluation. Numbers only from the summary.md files built by scripts/summarize_results.py
+% (migratekit/analysis/summarize.py) in results_kaggle/ and results_modal/ (gitignored; backed up
+% as migratekit_results_backup_20261205.zip). docs/GPU_RUNBOOK.md records which run is which.
+% Setup sources: scripts/kaggle_run.py (PRESETS, SERVE, T4_BLOCKS), scripts/run_load.py (policies run in
+%   sequence on one server; repo generated once per experiment, seed 0), migratekit/workloads/longrepo.py,
 %   migratekit/harness/openai_compat.py (temperature 0.7), summarize.py (t-based 95% CI; resume TTFT =
-%   first step call after each compaction). ~1,150 cached tokens on a blocking resume and the 11.4 s
-%   test run: results_kaggle/run3 traces.
+%   first step call after each compaction; tokens in include warm-up calls, loop.py _extra_in).
+% Runs: Table 3 = results_kaggle/s2/e2 (T4) and results_modal/a10g_e2/e2_14b (A10G); success sets =
+%   results_modal/a10g_e2b/success_14b and a10g_e2c/success_14b_set2. Table 4 = results_kaggle/s2/wait_*.
+%   Table 5 = results_kaggle/s3/e3_c2, results_modal/s5/e3m_c4, results_modal/a10g_e3/e3_14b_c{4,6};
+%   overload = results_kaggle/s3/e3_c8. Budget = results_modal/s5/e5_b8k, e5_b24k.
 \section{Evaluation}
 \label{sec:eval}
 
-We answer four questions. \TODO{finalise wording once results exist}
+We answer four questions.
 \begin{enumerate}
-\item How much of the compaction stall does \sys{} hide, and how does that change job completion time for a single agent? (\S\ref{sec:eval-single})
+\item How much of the resume stall does \sys{} remove for a single agent, and what does that do to job completion time? (\S\ref{sec:eval-single})
 \item How does the benefit depend on the length of tool waits? (\S\ref{sec:eval-wait})
 \item What happens with several agents on one server under KV-cache pressure? (\S\ref{sec:eval-multi})
-\item Which parts of the design matter? (\S\ref{sec:eval-ablation})
+\item Which parts of the design matter, and what do they cost? (\S\ref{sec:eval-ablation})
 \end{enumerate}
 
 \subsection{Setup}
 \label{sec:eval-setup}
 
 \paragraph{Hardware and serving.}
-All experiments run on Kaggle machines with two NVIDIA T4 GPUs of 16\,GB each. Each GPU runs its own vLLM~0.34.0 server, configured as in Section~\ref{sec:impl-serving}: Qwen3-8B-AWQ in float16, prefix caching enabled, a maximum context of 32K tokens and a KV cache of 39,424 tokens. \TODO{left to vLLM's memory profiling, the server started second on a machine got 44,032 tokens; only the wait sweep ran on such a server (E2 and E3 had 39,424). State this in the wait-sweep subsection, or rerun it.} The two servers run different experiments, so no job shares a GPU or a KV cache with a job from another experiment. Within an experiment the policies run one after another on the same server. We do not restart the server between policies, so the KV blocks of the system prompt, the tool definitions and the task (about 1,150 tokens) stay cached from one policy to the next.
+Most experiments run on machines with two NVIDIA T4 GPUs of 16\,GB each, rented on Kaggle and on Modal. Each GPU runs its own vLLM~0.34.0 server, configured as in Section~\ref{sec:impl-serving}: Qwen3-8B-AWQ in float16, prefix caching enabled, a maximum context of 32K tokens and a KV cache fixed at 39,424 tokens. The wait sweep (\S\ref{sec:eval-wait}) ran before we fixed the cache size, on a server to which vLLM's memory profiling gave 44,032 tokens, so its absolute latencies are not comparable with the other T4 runs. To check that the results carry over to a faster GPU and a larger model, we repeat the single-agent and concurrency experiments on one NVIDIA A10G of 24\,GB with Qwen3-14B-AWQ, where vLLM leaves 52,736 tokens of KV cache. We never pool results from the two GPUs. The two servers of a T4 machine run different experiments, so no job shares a GPU or a KV cache with a job from another experiment. Within an experiment the policies run one after another on the same server. We do not restart the server between policies, so the KV blocks of the system prompt, the tool definitions and the task (about 1,150 tokens) stay cached from one policy to the next.
 
 \paragraph{Workloads.}
-Every job migrates a copy of a repository generated with a fixed seed (Section~\ref{sec:impl-testbed}), and all jobs of an experiment start from the same repository and the same task prompt. Unless stated otherwise the repository has one group: four modules with 12 models and 91 test functions. The single-agent experiment uses two groups, so that each agent runs long enough to compact several times. Every test run is followed by an extra wait of 10\,s, which makes a test run take about 11.4\,s in total; Section~\ref{sec:eval-wait} varies the wait from 0 to 30\,s. A job may take up to 100 steps, and the finish check may send an agent back to work up to five times.
+Every job migrates a copy of a repository generated with a fixed seed (Section~\ref{sec:impl-testbed}), and all jobs of an experiment start from the same repository and the same task prompt. Unless stated otherwise the repository has one group: four modules with 12 models and 91 test functions. The single-agent experiment uses two groups, so that each agent runs long enough to compact several times. Our generated test suite runs in about 1.4\,s; to emulate the slower suite of a real project, every test run is followed by an extra wait of 10\,s, which makes a test run take about 11.4\,s in total. Section~\ref{sec:eval-wait} varies the extra wait from 0 to 30\,s. A job may take up to 100 steps and send up to 1M prompt tokens in total, and the finish check may send an agent back to work up to five times. Two sets of jobs on the A10G, which measure task success, allow 200 steps and 3M prompt tokens instead (\S\ref{sec:eval-single}).
 
 \paragraph{Policies.}
 We compare four policies. All of them use a context budget of 16,000 tokens, keep the last two turns, write rule-based notes and apply the growth rule of Section~\ref{sec:design-hysteresis}.
@@ -33,26 +37,134 @@ We compare four policies. All of them use a context budget of 16,000 tokens, kee
 \item \emph{\sys.} The full design of Section~\ref{sec:design}.
 \item \emph{\sys{} without warm-up.} The same triggers and the same background compaction, but no warm-up request. Comparing it with \sys{} isolates the effect of pre-warming.
 \end{itemize}
-All policies share the model, the sampling parameters, the repository, the prompts, the tools, the step limit, the test wait and the finish check. They do not compact at the same moments: \sys{} may compact during a test run once the context reaches 60\% of the budget, while blocking compaction waits until the budget is exceeded. We therefore report the context size before and after each compaction next to its timing. The ablation in Section~\ref{sec:eval-ablation} also changes the budget (8,000 and 24,000 tokens), the number of kept turns (one and four) and the note strategy (notes written by the model).
+All policies share the model, the sampling parameters, the repository, the prompts, the tools, the step limit, the test wait and the finish check. They do not compact at the same moments: \sys{} may compact during a test run once the context reaches 60\% of the budget, while blocking compaction waits until the budget is exceeded. We therefore report the context size before each compaction next to its timing. The ablation in Section~\ref{sec:eval-ablation} also changes the budget to 8,000 and 24,000 tokens.
 
 \paragraph{Metrics.}
-Our end-to-end metric is \emph{job completion time} (JCT): the wall-clock time from the start of a job until its agent stops, without the referee's final test run. JCT is what a user of the agent waits for, but it also depends on how many steps an agent happens to take. We therefore measure the mechanism directly as well. The \emph{resume TTFT} is the time to first token of an agent's first model call after each compaction, which is the call that blocking compaction delays and pre-warming targets; we report it together with the share of that call's prompt served from the prefix cache. Over all agent steps we report the median and 99th-percentile TTFT, the latter because a compaction stall is a rare event within a session. For each policy that compacts in the background we report the share of compactions that overlapped a tool call and the time the agent spent waiting for unfinished background work. We also report task success (all tests pass and no test file changed), since a policy that drops information from the context could save time and still make the agent fail more often. The overhead of \sys{} is the prompt tokens of its warm-up requests. For the experiments with several agents per server we add KV-cache usage and preemptions from the metrics poller.
+Our end-to-end metric is \emph{job completion time} (JCT): the wall-clock time from the start of a job until its agent stops, without the referee's final test run. JCT is what a user of the agent waits for, but it also depends on how many steps an agent happens to take. We therefore measure the mechanism directly as well. The \emph{resume TTFT} is the time to first token of an agent's first model call after each compaction, which is the call that blocking compaction delays and pre-warming targets; we report it together with the share of that call's prompt served from the prefix cache. Over all agent steps we report the 99th-percentile TTFT, because a compaction stall is a rare event within a session, and the TTFT summed over the steps of each job, which is the part of JCT spent waiting for the model to start answering. For each policy that compacts in the background we report the share of compactions that overlapped a tool call and the time the agent spent waiting for unfinished background work. We also report task success (all tests pass and no test file changed), since a policy that drops information from the context could save time and still make the agent fail more often. The overhead of \sys{} is the prompt tokens of its warm-up requests. For the experiments with several agents per server we add KV-cache usage and preemptions from the metrics poller.
 
 \paragraph{Repetitions.}
-The agents sample at temperature 0.7, so two jobs on the same repository take different paths. Each configuration runs three jobs, except the concurrency experiment, which runs four jobs at concurrency 2 and 4 and eight at concurrency 8. We give means with 95\% confidence intervals from the $t$ distribution, over jobs for JCT and over compactions for the resume TTFT. With these sample sizes the intervals are wide, and we do not claim a difference between two policies when their intervals overlap.
+The agents sample at temperature 0.7, so two jobs on the same repository take different paths. Each configuration runs three jobs, except the concurrency experiments, which run one job per agent (four jobs at concurrency 2 and 4, six at 6 and eight at 8). We give means with 95\% confidence intervals from the $t$ distribution, over jobs for JCT and the summed TTFT and over compactions for the resume TTFT. With these sample sizes the intervals are wide, and we do not claim a difference between two policies when their intervals overlap.
 
 \subsection{Single agent}
 \label{sec:eval-single}
-\TODO{E2 results}
+
+Table~\ref{tab:single} shows one agent per server, three jobs per policy, on the two-group repository.
+
+\begin{table*}[t]
+\centering
+\caption{One agent per server. Comp.: compactions over the three jobs. Cached: share of the resume call's prompt served from the prefix cache. Means $\pm$ 95\% CI. \sys{} cuts the resume TTFT on both GPUs; JCT intervals overlap for every pair of policies.}
+\label{tab:single}
+\begin{tabular}{llrrrrrr}
+\toprule
+GPU & Policy & Comp. & Resume TTFT (s) & Cached & p99 TTFT (s) & TTFT per job (s) & JCT (s) \\
+\midrule
+T4 & Blocking & 9 & 7.78 $\pm$ 2.10 & 32.9\% & 22.86 & 519 $\pm$ 265 & 1816 $\pm$ 1926 \\
+ & \sys{} w/o warm-up & 12 & 8.50 $\pm$ 1.82 & 30.7\% & 15.88 & 309 $\pm$ 352 & 1052 $\pm$ 1098 \\
+ & \sys & 11 & 2.09 $\pm$ 0.85 & 89.1\% & 16.50 & 231 $\pm$ 172 & 1303 $\pm$ 954 \\
+ & No compaction & 0 & -- & -- & 36.75 & 468 $\pm$ 268 & 1559 $\pm$ 1625 \\
+\midrule
+A10G & Blocking & 6 & 0.91 $\pm$ 0.54 & 49.4\% & 1.75 & 50 $\pm$ 15 & 383 $\pm$ 96 \\
+ & \sys{} w/o warm-up & 10 & 1.50 $\pm$ 0.40 & 30.5\% & 2.39 & 50 $\pm$ 21 & 467 $\pm$ 497 \\
+ & \sys & 9 & 0.52 $\pm$ 0.13 & 76.2\% & 1.16 & 41 $\pm$ 12 & 374 $\pm$ 171 \\
+ & No compaction & 0 & -- & -- & 1.44 & 35 $\pm$ 4 & 329 $\pm$ 117 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Resume calls.}
+On the T4, the resume call after a blocking compaction waited 7.78\,s on average for its first token. Only 32.9\% of its prompt came from the prefix cache: the system prompt, the tool definitions and the task, which precede the note and do not change between compactions. \sys{} cut the resume TTFT to 2.09\,s, 3.7$\times$ lower, with 89.1\% of the prompt cached; the uncached rest is mostly the test output that arrived after the warm-up request. All 11 compactions overlapped a test run. The background work (building the note and sending the warm-up request) took 7.06\,s per compaction, and agents waited 0.21\,s per compaction for it after the test run had ended. Without the warm-up request the resume TTFT was 8.50\,s, no lower than with blocking compaction. Moving the compaction into the tool wait therefore does not remove the stall by itself; the pre-warmed prefix does.
+
+The A10G prefills faster, and all resume calls are shorter, but the order is the same: 0.52\,s with \sys{}, 0.91\,s with blocking compaction and 1.50\,s without the warm-up request. Here the \sys{} and blocking intervals overlap. The two success sets described below gave more compactions per policy (18 to 58) and separate the two clearly: 0.53 $\pm$ 0.08\,s against 1.32 $\pm$ 0.20\,s in the first set and 0.54 $\pm$ 0.09\,s against 1.33 $\pm$ 0.27\,s in the second, a 2.5$\times$ reduction in both.
+
+\paragraph{Job completion time.}
+JCT intervals overlap for every pair of policies on both GPUs. A single agent compacts only three to four times per job, so the time \sys{} saves at resume calls is small next to JCT: on the T4, 3.7 compactions per job times 5.7\,s saved per resume call is about 21\,s, or 1.6\% of the mean \sys{} JCT of 1,303\,s. Differences in the number of steps per job are much larger than that. The mean step count ranged from 64.7 to 99.0 across policies on the T4, with wide intervals. The TTFT summed per job (519 against 231\,s on the T4) points the same way as the resume TTFT, but its intervals also overlap.
+
+\paragraph{Compaction frequency.}
+\sys{} compacts earlier and therefore more often. Its compactions started at 10,983 tokens on average on the T4, against 16,493 for blocking compaction (10,480 against 16,435 on the A10G), and in the A10G success sets it compacted 43 and 40 times against 24 and 18 for blocking compaction. Smaller contexts make each step's prefill shorter: on the A10G, where every compacting job ran its full 100 steps, \sys{} jobs sent 0.61M prompt tokens on average against 0.90M with blocking compaction, warm-up requests included.
+
+\paragraph{Task success.}
+No job in Table~\ref{tab:single} succeeded: within 100 steps the agents migrated part of the repository and ran out of steps while still editing. To measure success we ran two more sets on the A10G, each with three jobs per policy on the one-group repository and a limit of 200 steps. The second set reached its time limit before the jobs without compaction ran and before one job without warm-up finished. Pooled over both sets, blocking compaction succeeded in 2 of 6 jobs, \sys{} in 1 of 6, \sys{} without warm-up in 1 of 5 and no compaction in 1 of 3; two of the three jobs without compaction failed at the 32K-token context limit. With so few successes these counts cannot separate the policies in either direction, and we make no claim about the effect of \sys{} on task success.
 
 \subsection{Tool-wait length}
 \label{sec:eval-wait}
-\TODO{wait sweep: 0, 5, 15, 30 s}
+
+This experiment runs three agents at once on the one-group repository with blocking compaction and \sys{}, and sets the extra wait after each test run to 0, 5, 15 and 30\,s. Including the 1.4\,s test suite, a test run therefore takes between 1.4 and 31.4\,s. It ran on the T4 server with 44,032 tokens of KV cache (\S\ref{sec:eval-setup}). Table~\ref{tab:wait} gives the results.
+
+\begin{table}[t]
+\centering
+\caption{Resume TTFT as the extra wait after each test run changes (T4, three agents). Overl.: \sys{} compactions that overlapped a test run. Stall: \sys{} agents' wait for unfinished background work, per compaction. \sys{} needs a wait of a few seconds to help.}
+\label{tab:wait}
+\small
+\begin{tabular}{rrrrr}
+\toprule
+Wait & Overl. & \multicolumn{2}{c}{Resume TTFT (s)} & Stall \\
+(s) & & Blocking & \sys & (s) \\
+\midrule
+0 & 1/8 & 11.04 $\pm$ 5.05 & 10.52 $\pm$ 7.39 & 0.75 \\
+5 & 12/14 & 11.22 $\pm$ 3.20 & 5.23 $\pm$ 2.39 & 0.96 \\
+15 & 10/10 & 8.48 $\pm$ 3.20 & 5.62 $\pm$ 2.30 & 0.00 \\
+30 & 8/12 & 8.05 $\pm$ 3.04 & 7.65 $\pm$ 3.49 & 0.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With no extra wait, a test run is shorter than the predicted duration of 2\,s that \sys{} requires before it starts background work (Section~\ref{sec:design}). Only one of eight compactions overlapped a test run; the other seven fell back to blocking compaction at the budget, and the resume TTFT matched that of blocking compaction (10.52 against 11.04\,s). Without a wait to hide the work in, \sys{} reduces to blocking compaction, as designed. Its p99 TTFT over all steps was higher in this run (31.71 against 20.12\,s); with three jobs per policy we cannot tell whether this difference is more than noise.
+
+With a 5\,s wait, 12 of 14 compactions overlapped a test run and the resume TTFT fell from 11.22 to 5.23\,s (2.1$\times$), with 74.1\% of the resume prompt cached against 28.8\% for blocking compaction. The background work took 4.78\,s per compaction, close to the 6.4\,s of the test run, and agents waited 0.96\,s per compaction for it to finish. With 15\,s every compaction overlapped and no agent waited; the resume TTFT was 5.62 against 8.48\,s. With 30\,s, 8 of 12 compactions overlapped; the other four were fallbacks made when the context passed the budget between two test runs, and the resume TTFT was 7.65 against 8.05\,s. At 15 and 30\,s the intervals overlap. In our runs \sys{} needed a tool wait of roughly the length of its background work to help, and longer waits did not increase the gain.
 
 \subsection{Concurrent agents under memory pressure}
 \label{sec:eval-multi}
-\TODO{E3: concurrency 2, 4 and 8 on the standard server}
+
+We ran two, four and eight agents at once on a T4 server and four and six on the A10G, each agent on its own copy of the one-group repository. Two contexts near the 16K budget fit in the T4's 39,424-token KV cache and four do not; the A10G's 52,736 tokens hold three. Table~\ref{tab:multi} gives the results. The run with two T4 agents is from Kaggle and the run with four from Modal; a Kaggle session with four agents ended at its time limit after the blocking jobs.
+
+\begin{table*}[t]
+\centering
+\caption{Several agents per server. TTFT per job: TTFT summed over a job's steps. KV max: peak KV-cache usage. Means $\pm$ 95\% CI. Under memory pressure blocking compaction fills the KV cache and its resume and tail TTFT grow; \sys{} keeps both low. With six agents on the A10G, compacting early also shortens jobs.}
+\label{tab:multi}
+\begin{tabular}{llrrrrrr}
+\toprule
+Setting & Policy & Resume TTFT (s) & p99 TTFT (s) & TTFT per job (s) & JCT (s) & KV max & Preempt. \\
+\midrule
+T4, 2 agents & Blocking & 7.09 $\pm$ 2.96 & 22.13 & 414 $\pm$ 159 & 2425 $\pm$ 713 & 72.8\% & 0 \\
+ & \sys{} w/o warm-up & 12.12 $\pm$ 2.86 & 21.00 & 345 $\pm$ 258 & 1829 $\pm$ 691 & 62.4\% & 0 \\
+ & \sys & 5.44 $\pm$ 2.19 & 28.91 & 432 $\pm$ 301 & 2436 $\pm$ 2022 & 65.5\% & 0 \\
+ & No compaction & -- & 578.86 & 4149 $\pm$ 1563 & 7500 $\pm$ 2756 & 100.0\% & 3 \\
+\midrule
+T4, 4 agents & Blocking & 25.66 $\pm$ 18.42 & 160.65 & 1089 $\pm$ 428 & 4289 $\pm$ 1556 & 100.0\% & 4 \\
+ & \sys{} w/o warm-up & 12.52 $\pm$ 3.57 & 27.80 & 488 $\pm$ 188 & 2491 $\pm$ 728 & 94.3\% & 0 \\
+ & \sys & 4.61 $\pm$ 0.88 & 21.17 & 519 $\pm$ 108 & 3927 $\pm$ 1682 & 93.3\% & 0 \\
+\midrule
+A10G, 4 agents & Blocking & 1.74 $\pm$ 0.27 & 3.24 & 79 $\pm$ 25 & 789 $\pm$ 276 & 96.6\% & 0 \\
+ & \sys{} w/o warm-up & 2.22 $\pm$ 0.46 & 4.37 & 89 $\pm$ 10 & 681 $\pm$ 130 & 58.9\% & 0 \\
+ & \sys & 0.74 $\pm$ 0.28 & 3.23 & 69 $\pm$ 12 & 677 $\pm$ 361 & 62.7\% & 0 \\
+\midrule
+A10G, 6 agents & Blocking & 3.82 $\pm$ 2.39 & 23.49 & 263 $\pm$ 58 & 1081 $\pm$ 227 & 99.8\% & 0 \\
+ & \sys{} w/o warm-up & 2.84 $\pm$ 0.59 & 4.65 & 92 $\pm$ 7 & 643 $\pm$ 91 & 95.1\% & 0 \\
+ & \sys & 1.08 $\pm$ 0.23 & 3.12 & 87 $\pm$ 8 & 718 $\pm$ 137 & 89.8\% & 0 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Resume calls.}
+The resume stall of blocking compaction grows as agents are added. Its resume TTFT rose from 7.09\,s with two agents to 25.66\,s with four on the T4, and from 1.74\,s to 3.82\,s between four and six agents on the A10G. With four T4 agents the blocking runs filled the KV cache and vLLM preempted requests four times. \sys{} kept the resume TTFT at 4.61\,s with four T4 agents, 5.6$\times$ lower than blocking compaction, and at 1.08\,s with six A10G agents, 3.5$\times$ lower; in both settings the intervals do not overlap, and 82\% and 85\% of the resume prompt was cached. With four A10G agents the reduction was 2.4$\times$ (0.74 against 1.74\,s), also with separate intervals. With two T4 agents the intervals overlap (5.44 against 7.09\,s). Without the warm-up request the resume TTFT was never clearly lower than with blocking compaction; its mean was higher with two T4 agents and with four A10G agents.
+
+\paragraph{Tail latency.}
+Resume stalls dominate the tail of all step calls once the cache is full. With four T4 agents the p99 TTFT was 160.65\,s with blocking compaction and 21.17\,s with \sys{}, 7.6$\times$ lower; with six A10G agents it was 23.49 against 3.12\,s, 7.5$\times$ lower. The TTFT summed per job fell from 1,089 to 519\,s with four T4 agents and from 263 to 87\,s with six A10G agents. \sys{} without warm-up lowered the summed TTFT about as much (488 and 92\,s). This part of the gain therefore comes from compacting earlier, which keeps contexts and KV usage smaller and leaves fewer requests queued, rather than from the warm-up request.
+
+\paragraph{Job completion time.}
+With six agents on the A10G, \sys{} jobs finished in 718 $\pm$ 137\,s against 1,081 $\pm$ 227\,s with blocking compaction, 33.6\% less; the two intervals just meet (854 and 853\,s). Jobs without the warm-up request finished in 643 $\pm$ 91\,s, clearly faster than with blocking compaction, so this gain comes from compacting earlier: \sys{} jobs sent 0.70M prompt tokens on average against 0.92M with blocking compaction over a similar number of steps (95.5 against 99.7). In the other three settings the JCT intervals overlap.
+
+\paragraph{No compaction and overload.}
+Without compaction, two T4 agents filled the KV cache, three of the four jobs failed at the 32K-token context limit and one timed out, after 7,500\,s on average; the p99 TTFT was 578.86\,s. With eight agents on a T4 only the blocking runs fit in the session, and 7 of 8 jobs finished. Eight contexts of 10K to 16K tokens need two to three times the KV cache of a T4: usage stayed at 100\%, vLLM preempted 12 times, the server's prefix-cache hit rate fell to 33.5\% (92.3\% with two agents), the resume TTFT reached 218.6 $\pm$ 51.0\,s and the mean JCT was 7.9\,h. At this load every request queues, and we do not expect any compaction policy to help much; the server needs fewer agents or more memory.
 
 \subsection{Ablation and overhead}
 \label{sec:eval-ablation}
-\TODO{E5: budget, LLM summaries, kept turns; warm-up tokens and GPU time spent on warm-ups}
+
+\paragraph{Warm-up request.}
+\sys{} without warm-up ran in eight of the experiments above (Tables~\ref{tab:single} and~\ref{tab:multi} and the two success sets). With the warm-up request, 67.0\% to 89.1\% of the resume prompt came from the prefix cache; without it, 27.6\% to 56.2\%, close to blocking compaction's 31.1\% to 49.4\%. Its resume TTFT was never clearly lower than that of blocking compaction. The two mechanisms of \sys{} thus have separate effects. The warm-up request removes the resume stall. Compacting early, during tool waits, keeps contexts smaller, and under memory pressure that lowers KV usage, the summed TTFT and, with six A10G agents, JCT.
+
+\paragraph{Budget.}
+With a budget of 8,000 tokens (T4, three agents, blocking compaction and \sys{}), the resume TTFT was 9.26 $\pm$ 1.46\,s with blocking compaction and 2.90 $\pm$ 0.69\,s with \sys{}, 3.2$\times$ lower, over 31 and 48 compactions. All 48 \sys{} compactions overlapped a test run, and 87.7\% of the resume prompt was cached. The JCT intervals overlap. With a budget of 24,000 tokens, three contexts can exceed the 39,424-token KV cache: the blocking runs reached 100\% KV usage with two preemptions, and their three resume calls took 114.43\,s on average (median 13.22\,s). The session ended after one of the three \sys{} jobs, so we do not compare the policies at this budget.
+
+\paragraph{Overhead.}
+A warm-up request asks for one output token, so its cost is the prefill of the compacted prompt. With the 16,000-token budget, warm-up requests made up between 0.2\% and 3.5\% of all prompt tokens the agents sent (for example 39,691 of 1.22M tokens on the single T4 agent, and 126,089 of 4.21M with six A10G agents). With the 8,000-token budget, which compacts more often, the share rose to 12.5\%. Most of this prefill is not extra work: without the warm-up the resume call prefills the same compacted prompt. The extra work comes from compacting two to three times as often as blocking compaction, each time with a new note to prefill. The background work runs during the tool wait. It took 7.06\,s per compaction on the single T4 agent and 0.56\,s on the single A10G agent, and with the standard 11.4\,s test run agents waited at most 0.23\,s per compaction for it.
