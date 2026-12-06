@@ -1,5 +1,5 @@
-Compaction is cheap to compute but forces a costly prefill of the next prompt
+After compaction, the next LLM call prefills the whole prompt while the agent waits
 ShadowCompact compacts agent context during tool calls such as test runs
 A one-token warm-up request fills the KV cache before the tool returns
-Pre-warming cuts resume time to first token 11.7x at 8K tokens on a T4 GPU
-TODO: one end-to-end result (JCT or stall hidden) once E2/E3 have run
+Time to first token after compaction falls 2.4-5.6x versus blocking compaction
+Under memory pressure, p99 time to first token falls 7.5-7.6x on two GPU types

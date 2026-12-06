@@ -3,7 +3,7 @@
 %    Kaggle pilot 1 (results_kaggle/x/pilot_kaggle, shadow_r1 job j1, steps 39 and 40).
 %  - 51--62%, 0.78--1.44x, 16K threshold: Parallel Context Compaction (RELATED_WORK_AND_METRICS.md).
 %  - 50% cost: CliffCompaction. 45--57% tool share: PASTE.
-%  - Gate 1 numbers: results_kaggle/x/gate1.txt.
+%  - Gate 1 numbers: results_kaggle/x/gate1.txt. End-to-end numbers: Section 5 (evaluation.tex).
 \section{Introduction}
 \label{sec:intro}
 
@@ -17,12 +17,12 @@ That time is not small. In the agent workloads studied by PASTE, tool execution 
 
 We present \sys, a compaction policy for LLM agents served with prefix caching that moves both the compaction and the prefill after it into tool waits. When the agent issues a tool call whose predicted duration is long enough, \sys{} compacts the context in a background thread and sends the compacted context to the server as a warm-up request that generates a single token. When the tool returns, the server already holds the KV cache of the compacted context, and the resume call prefills little more than the tool result. A second trigger compacts early when the server reports high KV-cache usage, shrinking the agent's footprint before the engine has to evict. If no long tool call arrives before the context exceeds its budget, \sys{} falls back to an ordinary blocking compaction. Compaction keeps an append-only layout, so the system prompt, tool definitions and task stay cached across compactions. \sys{} needs no changes to the serving engine; it uses vLLM's OpenAI-compatible API and its Prometheus metrics.
 
-The effect of pre-warming is large. On one NVIDIA T4 GPU serving Qwen3-8B (4-bit AWQ) with vLLM 0.34, the TTFT of a resume call after an 8K-token compaction drops from 35.5\,s without pre-warming to 3.0\,s with it. A pre-warmed 8K context also resumes 2.8$\times$ faster than a cached context three times as long (8.5\,s), so compacting ahead of time can make the next step faster than not compacting at all. \TODO{one or two sentences with the E2 and E3 end-to-end results}
+The effect of pre-warming is large. On one NVIDIA T4 GPU serving Qwen3-8B (4-bit AWQ) with vLLM 0.34, the TTFT of a resume call after an 8K-token compaction drops from 35.5\,s without pre-warming to 3.0\,s with it. A pre-warmed 8K context also resumes 2.8$\times$ faster than a cached context three times as long (8.5\,s), so compacting ahead of time can make the next step faster than not compacting at all. The gain carries over to full agent runs. With one agent on the T4, \sys{} lowers the resume TTFT from 7.78\,s with blocking compaction to 2.09\,s. With four agents sharing the T4 it lowers the resume TTFT from 25.66\,s to 4.61\,s and the 99th-percentile TTFT of all calls from 160.65\,s to 21.17\,s. Job completion time changes only under memory pressure: with six agents on an NVIDIA A10G, compacting early shortens it by 33.6\%.
 
 This paper makes four contributions:
 \begin{enumerate}
 \item \textbf{A measurement of where compaction spends time on a prefix-cached server} (\S\ref{sec:background}). Rule-based compaction takes under a millisecond to compute, while the re-prefill it causes costs 4.2 to 35.5\,s of TTFT on a T4 for compacted contexts of 2K to 8K tokens.
 \item \textbf{\sys} (\S\ref{sec:design}), which overlaps compaction with tool waits, pre-warms the compacted context, compacts early under KV-cache pressure, and falls back to blocking compaction when no wait comes in time.
 \item \textbf{An implementation and an open testbed} (\S\ref{sec:impl}): an agent harness with single-agent and multi-agent modes that migrates Python code from Pydantic~v1 to v2, with success checked by each repository's own tests, plus a load generator and a trace replay tool.
-\item \textbf{An evaluation} (\S\ref{sec:eval}) \TODO{state the questions answered and the headline numbers once E2, E3 and the tool-wait sweep have run}.
+\item \textbf{An evaluation} (\S\ref{sec:eval}) on T4 and A10G GPUs with one to eight agents per server. It separates the effect of the warm-up request, a resume TTFT 2.4$\times$ to 5.6$\times$ lower than with blocking compaction, from that of compacting early, which lowers KV-cache usage and, with six agents on an A10G, job completion time. It also reports where \sys{} does not help: with tool waits shorter than 2\,s, for the job completion time of a single agent, and on an overloaded server.
 \end{enumerate}
