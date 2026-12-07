@@ -63,6 +63,8 @@ Table~\ref{tab:single} shows one agent per server, three jobs per policy, on the
 \centering
 \caption{One agent per server. Comp.: compactions over the three jobs. Cached: share of the resume call's prompt served from the prefix cache. Means $\pm$ 95\% CI. \sys{} cuts the resume TTFT on both GPUs; JCT intervals overlap for every pair of policies.}
 \label{tab:single}
+\small\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{llrrrrrr}
 \toprule
 GPU & Policy & Comp. & Resume TTFT (s) & Cached & p99 TTFT (s) & TTFT per job (s) & JCT (s) \\
@@ -77,7 +79,7 @@ A10G & Blocking & 6 & 0.91 $\pm$ 0.54 & 49.4\% & 1.75 & 50 $\pm$ 15 & 383 $\pm$ 
  & \sys & 9 & 0.52 $\pm$ 0.13 & 76.2\% & 1.16 & 41 $\pm$ 12 & 374 $\pm$ 171 \\
  & No compaction & 0 & -- & -- & 1.44 & 35 $\pm$ 4 & 329 $\pm$ 117 \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table*}
 
 \paragraph{Resume calls.}
@@ -140,6 +142,8 @@ We ran two, four and eight agents at once on a T4 server and four and six on the
 \centering
 \caption{Several agents per server. TTFT per job: TTFT summed over a job's steps. KV max: peak KV-cache usage. Means $\pm$ 95\% CI. Under memory pressure blocking compaction fills the KV cache and its resume and tail TTFT grow; \sys{} keeps both low. With six agents on the A10G, compacting early also shortens jobs.}
 \label{tab:multi}
+\small\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{llrrrrrr}
 \toprule
 Setting & Policy & Resume TTFT (s) & p99 TTFT (s) & TTFT per job (s) & JCT (s) & KV max & Preempt. \\
@@ -161,7 +165,7 @@ A10G, 6 agents & Blocking & 3.82 $\pm$ 2.39 & 23.49 & 263 $\pm$ 58 & 1081 $\pm$ 
  & \sys{} w/o warm-up & 2.84 $\pm$ 0.59 & 4.65 & 92 $\pm$ 7 & 643 $\pm$ 91 & 95.1\% & 0 \\
  & \sys & 1.08 $\pm$ 0.23 & 3.12 & 87 $\pm$ 8 & 718 $\pm$ 137 & 89.8\% & 0 \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{table*}
 
 \paragraph{Resume calls.}
