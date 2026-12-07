@@ -1,0 +1,21 @@
+% Discussion. Every number is from Section 5 (evaluation.tex) and its sources; the fit slopes
+% are from Fig. uncached (scripts/make_figures.py, fig_uncached).
+\section{Discussion}
+\label{sec:discussion}
+
+The experiments suggest when \sys{} is worth deploying and what it costs. This section collects that guidance.
+
+\paragraph{The tool wait must cover the prefill.}
+The resume TTFT is almost entirely the prefill of the uncached prompt tokens (Fig.~\ref{fig:uncached}). For the warm-up request to remove it, the background work has to finish within the tool wait, and the background work is mostly that same prefill. On the T4 it took 7.06\,s per compaction with one agent, and on the A10G 0.56\,s. With a 5\,s wait on the T4 the agents still waited 0.96\,s per compaction for it to finish, yet the resume TTFT already halved (\S\ref{sec:eval-wait}). A deployment can estimate the wait it needs from two numbers it can measure on its own server: the prefill time per 1,000 tokens (3.05\,s on our T4 and 0.48\,s on our A10G) and the size of a compacted prompt, between about 2,400 and 4,400 tokens in our runs. Tools that finish in under 2\,s are not used; for an agent whose tools are all short, \sys{} behaves like blocking compaction.
+
+\paragraph{The gain depends on load.}
+The warm-up request lowered the resume TTFT at every load we tested. The other effects of \sys{} appeared only once the KV cache was nearly full. With four T4 agents and six A10G agents, blocking compaction drove KV usage to 100\% and 99.8\%, and there \sys{} cut the 99th-percentile TTFT by 7.6$\times$ and 7.5$\times$ and, on the A10G, JCT by 33.6\%. On a server with spare memory, an operator should expect shorter pauses after compactions but no change in JCT.
+
+\paragraph{Faster hardware shrinks the stall but not the ratio.}
+Prefill on the A10G with the 14B model was 6.4 times as fast per token as on the T4 with the 8B model, and a single agent's resume call after blocking compaction took 0.91\,s instead of 7.78\,s. The relative reduction from \sys{} stayed in the same range (2.4$\times$ to 5.6$\times$ where the intervals separate). Because the stall grows linearly with the uncached tokens, we expect it to matter more for larger models, longer contexts and larger budgets than those we tested, and less for small models on fast GPUs.
+
+\paragraph{Compacting early has a price.}
+\sys{} compacted two to three times as often as blocking compaction. Each compaction replaces older turns with a rule-based note, so the agent sees less of its own history, and our experiments cannot tell whether this changes task success (\S\ref{sec:limitations}). Two settings reduce the number of compactions: a soft trigger closer to the budget than the 60\% we used, and a larger budget. Both leave less room for a tool wait to arrive before the budget is reached. The warm-up requests themselves cost at most 3.5\% extra prompt tokens with the 16,000-token budget.
+
+\paragraph{Deployment.}
+\sys{} runs entirely in the agent harness. It needs a serving engine with prefix caching and, for the pressure trigger, a way to read KV-cache usage; vLLM provides both through its OpenAI-compatible API and its metrics endpoint. Because it only decides when the context changes and sends one extra request, it can be combined with engine-side systems that manage how long KV entries are kept or that compress them (\S\ref{sec:related}).

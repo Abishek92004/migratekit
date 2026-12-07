@@ -1,7 +1,8 @@
 """Draws the evaluation figures of the paper from the raw results.
 
     python -m scripts.make_figures             (needs matplotlib)
-Writes paper/figures/{resume,wait,ttft_ccdf,kv,context}.pdf, and PNG previews with --png <dir>.
+Writes paper/figures/{resume,wait,ttft_ccdf,kv,context,uncached,breakdown}.pdf, and PNG
+previews with --png <dir>.
 
 Reads trace.jsonl and server.jsonl under results_kaggle/ and results_modal/ (gitignored; backed
 up as migratekit_results_backup_20261205.zip). The numbers match the summary.md tables, since
@@ -184,6 +185,86 @@ def fig_context(out: Path) -> None:
     fig.savefig(out)
 
 
+SINGLE = {"T4, Qwen3-8B": ["results_kaggle/s2/e2"],
+          "A10G, Qwen3-14B": ["results_modal/a10g_e2/e2_14b", "results_modal/a10g_e2b/success_14b",
+                              "results_modal/a10g_e2c/success_14b_set2"]}
+
+
+def fit(xs: list[float], ys: list[float]) -> tuple[float, float, float]:
+    """Least-squares line y = a + b x, and its R^2."""
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+    a = my - b * mx
+    ss_res = sum((y - a - b * x) ** 2 for x, y in zip(xs, ys))
+    ss_tot = sum((y - my) ** 2 for y in ys)
+    return a, b, 1 - ss_res / ss_tot
+
+
+def fig_uncached(out: Path) -> None:
+    """Resume TTFT against the uncached tokens of the resume prompt, single-agent runs."""
+    fig, axes = plt.subplots(1, 2, figsize=(3.4, 1.75))
+    for ax, (title, exps) in zip(axes, SINGLE.items()):
+        xs, ys = [], []
+        for pol in POLICIES:
+            pts = [((c.prompt_tokens - c.cached_tokens) / 1000, c.ttft_s)
+                   for exp in exps for _, c in resume_calls(events(exp, pol))
+                   if c.ttft_s is not None and c.cached_tokens is not None]
+            xs += [p[0] for p in pts]
+            ys += [p[1] for p in pts]
+            ax.scatter(*zip(*pts), s=5, color=COLOR[pol], alpha=0.75, linewidths=0,
+                       marker="^" if pol == "shadow_nowarm" else "o", label=LABEL[pol])
+        a, b, r2 = fit(xs, ys)
+        x1 = max(xs)
+        ax.plot([0, x1], [a, a + b * x1], color="#252525", linewidth=0.6)
+        ax.text(0.04, 0.96, f"{b:.2f} s per 1K tokens\n$R^2$ = {r2:.3f}", transform=ax.transAxes,
+                ha="left", va="top", fontsize=6)
+        ax.set_title(title, fontsize=7, pad=3)
+        ax.set_xlim(left=0)
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("uncached tokens (K)")
+        tidy(ax)
+    axes[0].set_ylabel("resume TTFT (s)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=3, fontsize=5.5, markerscale=1.6,
+               handletextpad=0.2, columnspacing=0.8)
+    fig.tight_layout(pad=0.3, w_pad=1.0, rect=(0, 0, 1, 0.88))
+    fig.savefig(out)
+
+
+def fig_breakdown(out: Path) -> None:
+    """Mean time per job split into waiting for the first token, generating and tools."""
+    runs = [("T4, 1 agent", "results_kaggle/s2/e2"), ("T4, 4 agents", "results_modal/s5/e3m_c4"),
+            ("A10G, 6 agents", "results_modal/a10g_e3/e3_14b_c6")]
+    parts = [("ttft", "waiting for first token", "#fdae6b"), ("gen", "generating output", "#9ecae1"),
+             ("tool", "tools", "#d9d9d9")]
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 1.3), sharey=True)
+    for ax, (title, exp) in zip(axes, runs):
+        for row, pol in enumerate(reversed(POLICIES)):
+            per_job = defaultdict(lambda: defaultdict(float))
+            for e in events(exp, pol):
+                if e.type == "llm_call" and e.purpose == "step":
+                    t = e.ttft_s or 0.0
+                    per_job[e.agent_id]["ttft"] += t
+                    per_job[e.agent_id]["gen"] += e.end_ts - e.start_ts - t
+                elif e.type == "tool_call":
+                    per_job[e.agent_id]["tool"] += e.end_ts - e.start_ts
+            left = 0.0
+            for key, name, color in parts:
+                v = sum(j[key] for j in per_job.values()) / len(per_job)
+                ax.barh(row, v, left=left, height=0.62, color=color, edgecolor="#252525",
+                        linewidth=0.4, label=name if row == 0 else None)
+                left += v
+        ax.set_yticks(range(len(POLICIES)))
+        ax.set_yticklabels([LABEL[p] for p in reversed(POLICIES)])
+        ax.set_title(title, fontsize=7, pad=3)
+        ax.set_xlabel("mean time per job (s)")
+        tidy(ax)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=3, fontsize=6.5)
+    fig.tight_layout(pad=0.3, w_pad=1.2, rect=(0, 0, 1, 0.84))
+    fig.savefig(out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="paper/figures")
@@ -193,7 +274,8 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, draw in (("resume", fig_resume), ("wait", fig_wait), ("ttft_ccdf", fig_ttft_ccdf),
-                       ("kv", fig_kv), ("context", fig_context)):
+                       ("kv", fig_kv), ("context", fig_context), ("uncached", fig_uncached),
+                       ("breakdown", fig_breakdown)):
         draw(out / f"{name}.pdf")
         if args.png:
             plt.savefig(Path(args.png) / f"{name}.png", dpi=250)

@@ -83,10 +83,21 @@ A10G & Blocking & 6 & 0.91 $\pm$ 0.54 & 49.4\% & 1.75 & 50 $\pm$ 15 & 383 $\pm$ 
 \paragraph{Resume calls.}
 On the T4, the resume call after a blocking compaction waited 7.78\,s on average for its first token. Only 32.9\% of its prompt came from the prefix cache: the system prompt, the tool definitions and the task, which precede the note and do not change between compactions. \sys{} cut the resume TTFT to 2.09\,s, 3.7$\times$ lower, with 89.1\% of the prompt cached; the uncached rest is mostly the test output that arrived after the warm-up request. All 11 compactions overlapped a test run. The background work (building the note and sending the warm-up request) took 7.06\,s per compaction, and agents waited 0.21\,s per compaction for it after the test run had ended. Without the warm-up request the resume TTFT was 8.50\,s, no lower than with blocking compaction. Moving the compaction into the tool wait therefore does not remove the stall by itself; the pre-warmed prefix does.
 
+Fig.~\ref{fig:uncached} shows why. Over all resume calls of the single-agent runs, the resume TTFT grows linearly with the number of prompt tokens that were not in the prefix cache: by 3.05\,s per 1,000 tokens on the T4 ($R^2 = 0.960$, 32 calls) and by 0.48\,s on the A10G ($R^2 = 0.995$, 247 calls, the two success sets included). Blocking compaction and \sys{} without warm-up left 2,100 to 2,750 tokens uncached on average. The warm-up request reduced this to 438 tokens on the T4 and 705 on the A10G: the tokens that arrived after it, mostly test output.
+
+\begin{figure}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_uncached) from the single-agent runs (results_kaggle/s2/e2,
+% results_modal/a10g_e2/e2_14b, a10g_e2b/success_14b, a10g_e2c/success_14b_set2).
+\includegraphics[width=\columnwidth]{figures/uncached.pdf}
+\caption{Resume TTFT against the number of uncached prompt tokens, one point per compaction, single-agent runs. The line is a least-squares fit. The resume TTFT is almost entirely the prefill of the uncached tokens; the warm-up request moves the resume calls of \sys{} to the lower left.}
+\label{fig:uncached}
+\end{figure}
+
 The A10G prefills faster, and all resume calls are shorter, but the order is the same: 0.52\,s with \sys{}, 0.91\,s with blocking compaction and 1.50\,s without the warm-up request. Here the \sys{} and blocking intervals overlap. The two success sets described below gave more compactions per policy (18 to 58) and separate the two clearly: 0.53 $\pm$ 0.08\,s against 1.32 $\pm$ 0.20\,s in the first set and 0.54 $\pm$ 0.09\,s against 1.33 $\pm$ 0.27\,s in the second, a 2.5$\times$ reduction in both.
 
 \paragraph{Job completion time.}
-JCT intervals overlap for every pair of policies on both GPUs. A single agent compacts only three to four times per job, so the time \sys{} saves at resume calls is small next to JCT: on the T4, 3.7 compactions per job times 5.7\,s saved per resume call is about 21\,s, or 1.6\% of the mean \sys{} JCT of 1,303\,s. Differences in the number of steps per job are much larger than that. The mean step count ranged from 64.7 to 99.0 across policies on the T4, with wide intervals. The TTFT summed per job (519 against 231\,s on the T4) points the same way as the resume TTFT, but its intervals also overlap.
+JCT intervals overlap for every pair of policies on both GPUs. Most of a job's time goes to generating output tokens (Fig.~\ref{fig:breakdown}, left): on the T4, 43\% to 65\% of JCT depending on the policy, against 18\% to 29\% spent waiting for first tokens and 15\% to 28\% in tools. How much an agent writes depends on the path it takes through the task more than on the compaction policy. A single agent also compacts only three to four times per job, so the time \sys{} saves at resume calls is small next to JCT: on the T4, 3.7 compactions per job times 5.7\,s saved per resume call is about 21\,s, or 1.6\% of the mean \sys{} JCT of 1,303\,s. Differences in the number of steps per job are much larger than that. The mean step count ranged from 64.7 to 99.0 across policies on the T4, with wide intervals. The TTFT summed per job (519 against 231\,s on the T4) points the same way as the resume TTFT, but its intervals also overlap.
 
 \paragraph{Compaction frequency.}
 \sys{} compacts earlier and therefore more often (Fig.~\ref{fig:context}). Its compactions started at 10,983 tokens on average on the T4, against 16,493 for blocking compaction (10,480 against 16,435 on the A10G), and in the A10G success sets it compacted 43 and 40 times against 24 and 18 for blocking compaction. Smaller contexts make each step's prefill shorter: on the A10G, where every compacting job ran its full 100 steps, \sys{} jobs sent 0.61M prompt tokens on average against 0.90M with blocking compaction, warm-up requests included.
@@ -178,6 +189,17 @@ Resume stalls dominate the tail of all step calls once the cache is full (Fig.~\
 
 \paragraph{Job completion time.}
 With six agents on the A10G, \sys{} jobs finished in 718 $\pm$ 137\,s against 1,081 $\pm$ 227\,s with blocking compaction, 33.6\% less; the two intervals just meet (854 and 853\,s). Jobs without the warm-up request finished in 643 $\pm$ 91\,s, clearly faster than with blocking compaction, so this gain comes from compacting earlier: \sys{} jobs sent 0.70M prompt tokens on average against 0.92M with blocking compaction over a similar number of steps (95.5 against 99.7). In the other three settings the JCT intervals overlap.
+
+Fig.~\ref{fig:breakdown} shows where the time went. With six A10G agents, \sys{} shortened both parts of model time. Waiting for first tokens fell from 263 to 87\,s per job, and generating output from 528 to 382\,s: with smaller contexts in the batch (7,129 against 9,253 prompt tokens per call on average), each output token took 34.3\,ms instead of 43.6\,ms. With four T4 agents \sys{} also cut the waiting time (1,089 to 519\,s per job) and the time per output token (161 to 123\,ms), but its agents wrote 37\% more output tokens than those under blocking compaction (102K against 74K over four jobs), so JCT changed little. With one agent per server the time per output token barely depends on the policy (55 against 60\,ms on the T4).
+
+\begin{figure*}[t]
+\centering
+% Drawn by scripts/make_figures.py (fig_breakdown) from results_kaggle/s2/e2, results_modal/s5/e3m_c4
+% and results_modal/a10g_e3/e3_14b_c6. Per-token decode times and output-token totals: the same traces.
+\includegraphics[width=\textwidth]{figures/breakdown.pdf}
+\caption{Mean time per job, split into waiting for the first token of each step call, generating output and running tools. Generation takes most of a job. Under memory pressure \sys{} shortens both waiting and generation; with four T4 agents its agents happened to write more output, which offsets the gain.}
+\label{fig:breakdown}
+\end{figure*}
 
 \paragraph{No compaction and overload.}
 Without compaction, two T4 agents filled the KV cache, three of the four jobs failed at the 32K-token context limit and one timed out, after 7,500\,s on average; the p99 TTFT was 578.86\,s. With eight agents on a T4 only the blocking runs fit in the session, and 7 of 8 jobs finished. Eight contexts of 10K to 16K tokens need two to three times the KV cache of a T4: usage stayed at 100\%, vLLM preempted 12 times, the server's prefix-cache hit rate fell to 33.5\% (92.3\% with two agents), the resume TTFT reached 218.6 $\pm$ 51.0\,s and the mean JCT was 7.9\,h. At this load every request queues, and we do not expect any compaction policy to help much; the server needs fewer agents or more memory.
